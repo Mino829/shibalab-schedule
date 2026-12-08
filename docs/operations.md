@@ -30,7 +30,7 @@ v0.9 のステージングと本番をセットアップする手順です。無
 1. ローカル D1 で空の DB からのマイグレーションと回帰テストを通す。`pnpm release:check staging` でビルドとドライランを確認する。
 2. `pnpm exec wrangler d1 migrations apply shibalab-schedule-staging --env staging --remote` で適用する。設定をビルドに反映した後、`pnpm exec wrangler deploy --config build/staging/server/wrangler.json` を実行する。初回のデプロイで Worker に Secrets が未登録の場合は、環境別の秘密ファイルを `--secrets-file` で渡す。生成済みの設定には環境が反映されているため、デプロイでは `--env` を省く。
 3. 初回オーナーを登録し、[移行設計の公開条件](cloudflare-transition.md#公開条件) を確認する。本番ではデータベース名を `shibalab-schedule-production`、環境と成果物ディレクトリを `production` として同じ手順を行う。ドライランに加え、実環境で D1・OAuth・Turnstile の疎通を確認する。
-4. Cron は1時間ごとに期限切れセッションと開催後90日を過ぎたゲスト回答を、それぞれ最大500件削除する。開催されなかった企画は中止時刻、未確定の企画は最後の候補終了時刻、候補のない企画は締切を基準にする。失敗は Workers Logs で確認する。
+4. Cron は毎時17分に期限切れセッションを、毎日 03:17 JST（18:17 UTC）に開催後90日を過ぎたゲスト回答を、それぞれ最大500件削除する。開催されなかった企画は中止時刻、未確定の企画は最後の候補終了時刻、候補のない企画は締切を基準にする。失敗は Workers Logs で確認する。
 
 ### 初回オーナー
 

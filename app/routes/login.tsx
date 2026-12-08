@@ -24,7 +24,7 @@ export default function Login({ loaderData }: Route.ComponentProps) {
   return <PublicPage><section className="public-card login-card">
     <h1>ログイン</h1>
     {!loaderData.ready && <p className="feedback">大学 Google の接続設定が必要です。</p>}
-    <Feedback message={loaderData.failed ? "大学 Google アカウントの認証を完了できませんでした。" : undefined} />
+    <Feedback message={loaderData.failed ? "大学 Google アカウントの認証を完了できませんでした。LINE・Discord 内ブラウザで開いている場合は、外部ブラウザで開き直してください。" : undefined} />
     <Form method="post" reloadDocument>
       <input type="hidden" name="next" value={loaderData.next} />
       <button type="submit" className="button primary" disabled={!loaderData.ready}>Google でログイン</button>

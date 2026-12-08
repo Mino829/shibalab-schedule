@@ -1,9 +1,9 @@
 import { Plus } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { data, Link, redirect } from "react-router";
 import { z } from "zod";
 import type { Route } from "./+types/polls";
-import { Feedback, PageTitle, ShareLink, StatusMessage } from "../components/common";
+import { ConfirmDialog, Feedback, PageTitle, ShareLink, StatusMessage } from "../components/common";
 import { DateField, DateTimeFields, TimeField } from "../components/date-time";
 import { Form } from "../components/form";
 import { VotingFields } from "../components/voting";
@@ -24,7 +24,14 @@ const conditions = z.object({ first: date, last: date, from: time, to: time,
   weekdays: z.array(z.coerce.number().int().min(1).max(7)).max(7),
   excluded: z.array(date).max(90), limit: z.coerce.number().int().min(1).max(30) });
 const states = { draft: "下書き", open: "受付中", closed: "受付終了", finalized: "確定", cancelled: "中止" } as const;
-type PollAction = { error?: string; link?: string; revision?: string; generating?: boolean; rows?: SlotInput[]; values?: Record<string, string>; days?: string[]; votes?: Votes; saved?: boolean };
+type PollAction = { error?: string; link?: string; revision?: string; generating?: boolean; rows?: SlotInput[]; values?: Record<string, string>; days?: string[]; votes?: Votes; saved?: string };
+const savedMessages: Partial<Record<"open" | "close" | "unshare" | "cancel" | "invalidate_guest", string>> = {
+  open: "回答受付を開始しました。",
+  close: "回答受付を締め切りました。",
+  unshare: "ゲスト用リンクの公開を停止しました。",
+  cancel: "日程調整を中止しました。",
+  invalidate_guest: "ゲスト回答を無効にしました。",
+};
 
 function readCandidateCount(value: string) {
   const count = Number(value);
@@ -116,14 +123,14 @@ export async function action({ context, params }: Route.ActionArgs) {
       votes = readVotes(form);
       if (!Object.keys(votes).length) return data<PollAction>({ error: "候補を1件以上選んでください。", votes }, { status: 400 });
       await memberVote(state.env.DB, actor, circle.id, pollId, votes);
-      return data<PollAction>({ saved: true });
+      return data<PollAction>({ saved: "回答を保存しました。" });
     }
     const operation = z.enum(["open", "finalize", "share", "unshare", "close", "cancel", "invalidate_guest"]).parse(intent);
     const token = operation === "share" ? randomToken() : null;
     const value = token ? await tokenHash(token) : operation === "finalize" || operation === "invalidate_guest" ? ids.parse(form.get("value")) : null;
     const result = await managePoll(state.env.DB, actor, circle.id, pollId, operation, value);
     if (operation === "finalize" && result) return redirect(`/c/${circle.id}/activities/${result}`, { status: 303 });
-    return data<PollAction>({ link: token ? `${state.origin}/p/${token}` : undefined });
+    return data<PollAction>({ link: token ? `${state.origin}/p/${token}` : undefined, saved: savedMessages[operation as keyof typeof savedMessages] });
   } catch (error) {
     const response = actionError(error);
     if (intent === "vote") return data<PollAction>({ ...response.data, votes }, response.init ?? undefined);
@@ -135,39 +142,20 @@ export async function action({ context, params }: Route.ActionArgs) {
 }
 
 const confirmations = {
-  finalize: { label: "この候補で確定", prompt: "この候補で日程を確定しますか？", confirm: "確定する", style: "secondary" },
-  unshare: { label: "公開停止", prompt: "ゲスト用リンクの公開を停止しますか？", confirm: "公開停止する", style: "secondary" },
-  cancel: { label: "調整を中止", prompt: "この日程調整を中止しますか？", confirm: "中止する", style: "text-button" },
-  invalidate_guest: { label: "ゲスト回答を無効にする", prompt: "このゲスト回答を無効にしますか？", confirm: "無効にする", style: "text-button" },
-  share: { label: "リンクを再発行", prompt: "ゲスト用リンクを再発行しますか？", confirm: "再発行する", style: "secondary" },
+  finalize: { label: "この候補で確定", prompt: "この候補で日程を確定しますか？", confirm: "確定する", style: "button secondary" },
+  close: { label: "回答を締め切る", prompt: "回答受付を締め切りますか？", confirm: "締め切る", style: "button secondary" },
+  unshare: { label: "公開停止", prompt: "ゲスト用リンクの公開を停止しますか？", confirm: "公開停止する", style: "button secondary" },
+  cancel: { label: "調整を中止", prompt: "この日程調整を中止しますか？", confirm: "中止する", style: "button text-button" },
+  invalidate_guest: { label: "ゲスト回答を無効にする", prompt: "このゲスト回答を無効にしますか？", confirm: "無効にする", style: "button text-button" },
+  share: { label: "リンクを再発行", prompt: "ゲスト用リンクを再発行しますか？", confirm: "再発行する", style: "button secondary" },
 } as const;
 
 function ConfirmPollAction({ intent, value, description }: { intent: keyof typeof confirmations; value?: string; description?: string }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const id = useId();
   const { label, prompt, confirm, style } = confirmations[intent];
-
-  return <Form method="post" onSubmit={() => { dialog.current?.close?.(); }}>
+  return <ConfirmDialog trigger={label} title={prompt} confirm={confirm} description={description} triggerClassName={style}>
+    <input type="hidden" name="intent" value={intent} />
     {value && <input type="hidden" name="value" value={value} />}
-    <button className={`button ${style}`} type="submit" name="intent" value={intent} onClick={event => {
-      const modal = dialog.current;
-      if (typeof modal?.showModal !== "function") return;
-      event.preventDefault();
-      modal.hidden = false;
-      modal.showModal();
-    }}>{label}</button>
-    <dialog ref={dialog} hidden className="confirm-dialog" aria-labelledby={id}
-      aria-describedby={description ? `${id}-description` : undefined} onClose={event => { event.currentTarget.hidden = true; }}>
-      <div className="stack compact">
-        <h2 id={id}>{prompt}</h2>
-        {description && <p id={`${id}-description`}>{description}</p>}
-        <div className="actions">
-          <button type="button" className="button secondary" onClick={() => dialog.current?.close()}>キャンセル</button>
-          <button type="submit" className="button primary" name="intent" value={intent}>{confirm}</button>
-        </div>
-      </div>
-    </dialog>
-  </Form>;
+  </ConfirmDialog>;
 }
 
 type CandidateRow = { key: number; day: string; start: string; end: string; endDay: string };
@@ -291,12 +279,16 @@ export default function Polls({ loaderData, actionData }: Route.ComponentProps) 
   const canFinalize = poll.can_manage && ["open", "closed"].includes(poll.state);
   const isDraft = poll.state === "draft";
   const canShare = poll.can_manage && accepting;
+  const activityHref = poll.activity_id
+    ? `${base}/activities/${poll.activity_id}${back.startsWith(`${base}?`) ? `?${new URLSearchParams({ back })}` : ""}`
+    : null;
   return <div className="workspace-page stack">
     <PageTitle title={poll.title}><Link className="button secondary" to={back}>戻る</Link>
       {poll.can_manage && (poll.state === "draft" || poll.state === "open") && <Link className="button secondary" to="?edit=1">候補を編集</Link>}
-      {poll.activity_id && <Link className="button primary" to={`${base}/activities/${poll.activity_id}`}>確定予定を表示</Link>}
+      {activityHref && <Link className="button primary" to={activityHref}>確定予定を表示</Link>}
     </PageTitle>
     <Feedback message={result?.error} />
+    <StatusMessage message={result?.saved} />
     <section className="panel form-panel stack compact">
       <div className="actions"><span className="tag cal-candidate">{poll.state === "open" && !accepting ? "受付終了" : states[poll.state]}</span>
         <span className="muted">回答締切 <time dateTime={poll.deadline}>{formatInstant(poll.deadline)}</time>（日本時間）</span></div>
@@ -321,7 +313,6 @@ export default function Polls({ loaderData, actionData }: Route.ComponentProps) 
         {canFinalize && <ConfirmPollAction intent="finalize" value={slot.id} description={formatSlot(slot)} />}
       </li>)}</ul>
     </section>
-    {!result?.link && <StatusMessage message={result?.saved ? "回答を保存しました。" : undefined} />}
     {accepting && <section className="panel form-panel stack compact">
       <h2>自分の回答</h2>
       <Form method="post" className="stack"><VotingFields slots={[...poll.slots].sort((a, b) => a.starts_at.localeCompare(b.starts_at))} votes={result?.votes ?? poll.my_votes} />
@@ -336,7 +327,7 @@ export default function Polls({ loaderData, actionData }: Route.ComponentProps) 
         <span>{guest.name}</span><ConfirmPollAction intent="invalidate_guest" value={guest.id} description={guest.name} />
       </li>)}</ul>}
       {(isDraft || canFinalize) && <div className="actions">
-        {accepting && <Form method="post"><button type="submit" className="button secondary" name="intent" value="close">回答を締め切る</button></Form>}
+        {accepting && <ConfirmPollAction intent="close" description="締め切ると回答受付を再開できません。" />}
         <ConfirmPollAction intent="cancel" />
       </div>}
       </div>

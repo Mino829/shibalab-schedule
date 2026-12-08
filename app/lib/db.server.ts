@@ -43,3 +43,27 @@ export function changed(result: D1Result, reason = "forbidden", status = 403) {
 
 export const isoTime = (time: number) => new Date(time).toISOString();
 export const isoOptional = (time: number | null) => time === null ? null : isoTime(time);
+
+/** Shared JST (+9h, sub-second) slot projection for validating poll slots and activity times against event constraints. */
+export function slotTimesCte(source: string) {
+  return `, slot_times as (select
+    date(starts_at / 1000.0, 'unixepoch', '+9 hours') start_day,
+    date((ends_at - 1) / 1000.0, 'unixepoch', '+9 hours') last_day,
+    date(ends_at / 1000.0, 'unixepoch', '+9 hours') end_day,
+    time(starts_at / 1000.0, 'unixepoch', '+9 hours', 'subsec') start_time,
+    time(ends_at / 1000.0, 'unixepoch', '+9 hours', 'subsec') end_time from ${source})`;
+}
+
+export function slotsInEventWindow(eventId: string, circleExpr = "actor.circle_id") {
+  return `(${eventId} is null or exists (
+    select 1 from events e where e.id = ${eventId} and e.circle_id = ${circleExpr} and not exists (
+      select 1 from slot_times s where s.start_day < e.starts_on or s.last_day >= e.ends_before
+        or exists (select 1 from json_each(e.closed_weekdays) closed where
+          (cast(closed.value as integer) % 7 - cast(strftime('%w', s.start_day) as integer) + 7) % 7
+            <= julianday(s.last_day) - julianday(s.start_day))
+        or (e.opens_at is not null and (s.start_day <> s.end_day
+          or s.start_time < substr(e.opens_at, 1, 5) || ':00.000'
+          or s.end_time > substr(e.closes_at, 1, 5) || ':00.000'))
+    )
+  ))`;
+}

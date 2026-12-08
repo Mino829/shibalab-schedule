@@ -1,35 +1,20 @@
-import { asMember, changed, DatabaseError, dayMs, dbNow, guardedBatch, manages, runQuery } from "./db.server";
+import { asMember, changed, DatabaseError, dayMs, dbNow, guardedBatch, manages, runQuery, slotsInEventWindow, slotTimesCte } from "./db.server";
 import type { Actor } from "./db.server";
 import type { SlotInput } from "./schedule";
 
 type PollInput = { title: string; description: string; deadline: string; event_id: string | null; initial_state: "draft" | "open" };
-type ManagementResult = { state: string; activity_id?: string | null; outside_event_window?: number };
+type ManagementResult = { state: string; activity_id?: string | null; outside_event_window?: number; deadline_past?: number };
 export type PollAction = "open" | "finalize" | "share" | "unshare" | "close" | "cancel" | "invalidate_guest";
 
 const guardedTarget = "(select target_id from write_guards where id = ?)";
 const editable = "p.state in ('draft', 'open')";
 const shareLifetime = 7 * dayMs;
-const slotsInEvent = (eventId: string) => `(${eventId} is null or exists (
-  select 1 from events e, actor where e.id = ${eventId} and e.circle_id = actor.circle_id and not exists (
-    select 1 from slot_times s where s.start_day < e.starts_on or s.last_day >= e.ends_before
-      or exists (select 1 from json_each(e.closed_weekdays) closed where
-        (cast(closed.value as integer) % 7 - cast(strftime('%w', s.start_day) as integer) + 7) % 7
-          <= julianday(s.last_day) - julianday(s.start_day))
-      or (e.opens_at is not null and (s.start_day <> s.end_day
-        or s.start_time < e.opens_at || ':00.000' or s.end_time > e.closes_at || ':00.000'))
-  )
-))`;
-
-const slotTimes = (source: string) => `, slot_times as (select
-  date(starts_at / 1000.0, 'unixepoch', '+9 hours') start_day,
-  date((ends_at - 1) / 1000.0, 'unixepoch', '+9 hours') last_day,
-  date(ends_at / 1000.0, 'unixepoch', '+9 hours') end_day,
-  time(starts_at / 1000.0, 'unixepoch', '+9 hours', 'subsec') start_time,
-  time(ends_at / 1000.0, 'unixepoch', '+9 hours', 'subsec') end_time from ${source})`;
-const proposedSlots = slotTimes(`(select json_extract(value, '$.start') starts_at,
+const proposedSlots = slotTimesCte(`(select json_extract(value, '$.start') starts_at,
   json_extract(value, '$.end') ends_at from json_each(?))`);
 const selectedSlot = `, selected_slot as (select poll_id, starts_at, ends_at from poll_slots
-  where id = ? and retired_at is null and starts_at > ${dbNow})${slotTimes("selected_slot")}`;
+  where id = ? and retired_at is null and starts_at > ${dbNow})${slotTimesCte("selected_slot")}`;
+const openingSlots = `, opening_slots as (select poll_id, starts_at, ends_at from poll_slots
+  where poll_id = ? and retired_at is null)${slotTimesCte("opening_slots")}`;
 
 function participants(db: D1Database, guard: string, circle: string) {
   return db.prepare(`insert into poll_participants (circle_id, poll_id, user_id)
@@ -49,7 +34,7 @@ export async function savePoll(db: D1Database, actor: Actor, circle: string, exi
   }
   const json = JSON.stringify(newSlots);
   const [result] = await guardedBatch(db, guard => asMember(db, actor, circle, `${proposedSlots}
-    insert into write_guards select ?, ? from actor where ? > ${dbNow} and ${slotsInEvent("?")}
+    insert into write_guards select ?, ? from actor where ? > ${dbNow} and ${slotsInEventWindow("?")}
     ${existing ? `and exists (select 1 from polls p where p.id = ? and p.circle_id = actor.circle_id
        and ${manages("p.created_by")} and ${editable} and p.version = ?)` : ""}`,
   json, guard, id, deadline, input.event_id, input.event_id, ...(existing ? [id, version] : [])), guard => {
@@ -87,10 +72,10 @@ export async function savePoll(db: D1Database, actor: Actor, circle: string, exi
 export async function managePoll(db: D1Database, actor: Actor, circle: string, poll: string, action: PollAction, value: string | null) {
   const activity = crypto.randomUUID();
   const accepts = `p.state = 'open' and p.deadline > ${dbNow}`;
-  const eventWindow = slotsInEvent("p.event_id");
+  const eventWindow = slotsInEventWindow("p.event_id");
   const eligible: Record<PollAction, string> = {
     finalize: `p.state in ('open', 'closed') and exists (select 1 from selected_slot s where s.poll_id = p.id)`,
-    open: `p.state = 'draft' and p.deadline > ${dbNow}`,
+    open: `p.state = 'draft' and p.deadline > ${dbNow} and exists (select 1 from opening_slots s where s.poll_id = p.id)`,
     close: "p.state = 'open'",
     cancel: "p.state in ('draft', 'open', 'closed')",
     share: accepts,
@@ -99,11 +84,14 @@ export async function managePoll(db: D1Database, actor: Actor, circle: string, p
       and r.user_id is null and r.invalidated_at is null)`,
   };
   const finalizing = action === "finalize";
-  const [result, finalization] = await guardedBatch(db, guard => asMember(db, actor, circle, `${finalizing ? selectedSlot : ""}
+  const opening = action === "open";
+  const checksEvent = finalizing || opening;
+  const slotCte = finalizing ? selectedSlot : opening ? openingSlots : "";
+  const [result, diagnostic] = await guardedBatch(db, guard => asMember(db, actor, circle, `${slotCte}
     insert into write_guards
     select ?, p.id from actor join polls p on p.circle_id = actor.circle_id
-    where p.id = ? and ${manages("p.created_by")} and ${eligible[action]}${finalizing ? ` and ${eventWindow}` : ""}`,
-  ...(finalizing ? [value] : []), guard, poll, ...(action === "invalidate_guest" ? [value] : [])), guard => {
+    where p.id = ? and ${manages("p.created_by")} and ${eligible[action]}${checksEvent ? ` and ${eventWindow}` : ""}`,
+  ...(finalizing ? [value] : opening ? [poll] : []), guard, poll, ...(action === "invalidate_guest" ? [value] : [])), guard => {
     const statements: D1PreparedStatement[] = [];
     if (finalizing) {
       // Diagnose a rejected confirmation against the same event snapshot as the write guard.
@@ -117,6 +105,13 @@ export async function managePoll(db: D1Database, actor: Actor, circle: string, p
         select ?, p.circle_id, p.id, s.id, p.event_id, p.title, coalesce(e.venue, ''), s.starts_at, s.ends_at
         from polls p join poll_slots s on s.poll_id = p.id left join events e on e.id = p.event_id
         where p.id = ${guardedTarget} and s.id = ?`).bind(activity, guard, value));
+    } else if (opening) {
+      statements.push(asMember(db, actor, circle, `${openingSlots}
+        select p.state, (p.state = 'draft' and p.deadline <= ${dbNow}) deadline_past,
+          (${eligible.open} and not ${eventWindow}) outside_event_window
+        from actor join polls p on p.circle_id = actor.circle_id
+        where p.id = ? and ${manages("p.created_by")} and not exists (select 1 from write_guards where id = ?)`,
+      poll, poll, guard));
     }
     const states: Partial<Record<PollAction, string>> = { finalize: "finalized", open: "open", close: "closed", cancel: "cancelled" };
     if (states[action]) {
@@ -144,14 +139,19 @@ export async function managePoll(db: D1Database, actor: Actor, circle: string, p
   });
   if (result.meta.changes) return finalizing ? activity : null;
 
-  const item = finalizing
-    ? finalization.results[0] as ManagementResult | undefined
+  const item = checksEvent
+    ? diagnostic.results[0] as ManagementResult | undefined
     : await runQuery(asMember(db, actor, circle, `select p.state from actor join polls p on p.circle_id = actor.circle_id
       where p.id = ? and ${manages("p.created_by")}`, poll).first<ManagementResult>());
   if (finalizing && item) {
     if (item.activity_id) return item.activity_id;
     if (item.outside_event_window) throw new DatabaseError("outside_event_window", 400);
     if (["open", "closed"].includes(item.state)) throw new DatabaseError("invalid_slots", 400);
+  }
+  if (opening && item) {
+    if (item.deadline_past) throw new DatabaseError("invalid_slots", 400);
+    if (item.outside_event_window) throw new DatabaseError("outside_event_window", 400);
+    if (item.state === "draft") throw new DatabaseError("invalid_slots", 400);
   }
   if (item && action === "invalidate_guest") throw new DatabaseError("response_unavailable", 409);
   changed(result, item ? "poll_closed" : "forbidden", item ? 409 : 403);

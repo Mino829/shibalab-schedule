@@ -100,20 +100,42 @@ export function generateSlots(input: SlotConditions, event?: CalendarEvent, notB
     || input.from >= input.to) return [];
 
   const slots: SlotInput[] = [];
-  const earliest = notBefore ? instant(notBefore) : null;
+  const parsedEarliest = notBefore ? instant(notBefore) : null;
+  const earliest = parsedEarliest?.isValid ? parsedEarliest : null;
   const excluded = new Set(input.excluded);
-  for (let day = first; day <= last && slots.length < input.limit; day = day.plus({ days: 1 })) {
+  const stepMs = input.step * 60_000;
+  let startDay = first;
+  if (earliest) {
+    const earliestDay = earliest.startOf("day");
+    if (earliestDay > startDay) startDay = earliestDay;
+  }
+  if (event) {
+    const eventStart = localDate(event.starts_on);
+    if (eventStart.isValid && eventStart > startDay) startDay = eventStart;
+  }
+  let endDay = last;
+  if (event) {
+    const eventLast = localDate(event.ends_before).minus({ days: 1 });
+    if (eventLast.isValid && eventLast < endDay) endDay = eventLast;
+  }
+  if (startDay > endDay) return [];
+
+  for (let day = startDay; day <= endDay && slots.length < input.limit; day = day.plus({ days: 1 })) {
     const dayKey = dateKey(day);
     if (excluded.has(dayKey) || (input.weekdays.length && !input.weekdays.includes(day.weekday))) continue;
-    if (event && (dayKey < event.starts_on || dayKey >= event.ends_before || event.closed_weekdays.includes(day.weekday))) continue;
+    if (event && event.closed_weekdays.includes(day.weekday)) continue;
     const opens = event?.opens_at?.slice(0, 5);
     const closes = event?.closes_at?.slice(0, 5);
+    const dayStart = localDate(`${dayKey}T${input.from}`);
     const earliestOpen = localDate(`${dayKey}T${opens ?? input.from}`);
     const until = localDate(`${dayKey}T${closes && closes < input.to ? closes : input.to}`);
-    for (let start = localDate(`${dayKey}T${input.from}`); start < until && slots.length < input.limit; start = start.plus({ minutes: input.step })) {
+    const lastStart = until.minus({ minutes: input.duration });
+    const dayStartMs = dayStart.toMillis();
+    const openSteps = Math.ceil((earliestOpen.toMillis() - dayStartMs) / stepMs);
+    const earliestSteps = earliest ? Math.floor((earliest.toMillis() - dayStartMs) / stepMs) + 1 : 0;
+    const skip = Math.max(0, openSteps, earliestSteps);
+    for (let start = dayStart.plus({ minutes: skip * input.step }); start <= lastStart && slots.length < input.limit; start = start.plus({ minutes: input.step })) {
       const end = start.plus({ minutes: input.duration });
-      if (end > until) break;
-      if (start < earliestOpen || (earliest && start <= earliest)) continue;
       slots.push({ starts_at: start.toUTC().toISO()!, ends_at: end.toUTC().toISO()! });
     }
   }

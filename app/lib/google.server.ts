@@ -51,6 +51,17 @@ export async function googleStart(state: RequestState, next: string) {
   return `${issuer}/o/oauth2/v2/auth?${params}`;
 }
 
+export function peekGoogleNext(state: RequestState) {
+  const raw = state.cookies.get(cookie(state, "google-flow"));
+  if (!raw) return "/";
+  try {
+    const flow = JSON.parse(raw) as { next?: unknown };
+    return typeof flow.next === "string" ? safeNext(flow.next) : "/";
+  } catch {
+    return "/";
+  }
+}
+
 export async function completeGoogle(state: RequestState) {
   const params = new URL(state.request.url).searchParams;
   const raw = state.cookies.get(cookie(state, "google-flow"));

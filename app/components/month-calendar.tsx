@@ -2,15 +2,13 @@ import dayGridPlugin from "@fullcalendar/daygrid";
 import jaLocale from "@fullcalendar/core/locales/ja";
 import luxonPlugin from "@fullcalendar/luxon3";
 import FullCalendar from "@fullcalendar/react";
+import { DateTime } from "luxon";
 import { useNavigate } from "react-router";
 import type { MonthEntry } from "../routes/calendar";
-import { zone } from "../lib/schedule";
+import { dateKey, localDate, zone } from "../lib/schedule";
 
 function cellDateKey(date: Date) {
-  const year = String(date.getFullYear()).padStart(4, "0");
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  return dateKey(DateTime.fromJSDate(date, { zone }));
 }
 
 export default function MonthCalendar({ date, entries, toDay, back }: {
@@ -28,7 +26,8 @@ export default function MonthCalendar({ date, entries, toDay, back }: {
     dayCellClassNames={info => cellDateKey(info.date) === date ? ["selected-date"] : []}
     dayCellContent={info => {
       const day = cellDateKey(info.date);
-      return <a className="calendar-date" href={toDay(day)}
+      return <a className="calendar-date" href={toDay(day)} aria-current={day === date ? "date" : undefined}
+        aria-label={localDate(day).toFormat("yyyy年M月d日 (ccc)")}
         onClick={event => {
           if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
             event.preventDefault();

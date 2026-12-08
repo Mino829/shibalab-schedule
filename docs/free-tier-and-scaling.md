@@ -7,8 +7,8 @@ ShibaLab Schedule は **Cloudflare の無料枠で P0 の運用を開始し、�
 | コンポーネント | 初期運用（無料枠） | 備考 |
 |---|---|---|
 | Cloudflare Workers | Workers Free（10 万 req/日、CPU 10 ms/req） | 単一サークルの予定閲覧・回答なら枠内に収まりやすい |
-| Cloudflare D1 | D1 Free（500 万読取/日、10 万書込/日、5 GB、Time Travel 7 日） | 環境ごとに D1 を 1 つ配置 |
-| Static Assets / Turnstile / Rate Limiting / Cron | 無料枠 | ゲスト回答の保護と毎時削除を P0 から利用 |
+| Cloudflare D1 | D1 Free（500 万読取/日、10 万書込/日、1 DB 500 MB / アカウント合計 5 GB、Time Travel 7 日） | 環境ごとに D1 を 1 つ配置 |
+| Static Assets / Turnstile / Rate Limiting / Cron / Queues | 無料枠（Queues は 1 万操作/日まで無料） | ゲスト回答保護と定期削除を P0 から利用。P1 の軽量非同期も無料枠で開始可能 |
 | Google OpenID Connect | 無料 | 大学 Google アカウントの本人確認のみに使用 |
 | 公開 URL | 初期はステージングの `workers.dev` で検証。本番公開時にカスタムドメインを接続 | 独自ドメイン取得までは追加費用ゼロで検証・試用可能 |
 
@@ -19,7 +19,7 @@ ShibaLab Schedule は **Cloudflare の無料枠で P0 の運用を開始し、�
 - **静的アセットの長期キャッシュ**: [`public/_headers`](../public/_headers) で `/assets/*` に `immutable` キャッシュを設定し、JS/CSS の再取得で Worker を起動しない。
 - **軽量なヘルスチェック**: `/healthz` は D1 へアクセスせず即答するため、死活監視で D1 読取枠と CPU を消費しない（[`workers/app.ts`](../workers/app.ts)）。
 - **D1 往復の最小化**: 認可・読み込み・複数書き込みは `db.batch()` にまとめ、30 候補の一括保存・投票は `json_each()` で単一バッチ化する。
-- **Cron の件数制限**: [`app/lib/retention.server.ts`](../app/lib/retention.server.ts) は期限切れセッション・ゲスト回答の削除を 1 回最大 500 件に区切る。
+- **Cron の件数制限と頻度分離**: [`app/lib/retention.server.ts`](../app/lib/retention.server.ts) は期限切れセッション削除を毎時、90 日保持のゲスト回答削除を日次（03:17 JST）に分け、それぞれ最大 500 件に区切ることで D1 読取行数を抑える。
 - **クライアント負荷の抑制**: FullCalendar は PC 月表示でのみ遅延読み込みし、スマホ・ゲスト画面は SSR HTML と最小限の JS で返す。
 
 無料枠のまま本番運用に入る前に、ステージングの Workers Logs で **ログインコールバック** と **30 候補のゲスト回答** の CPU 時間と応答時間を確認する。
@@ -29,9 +29,9 @@ ShibaLab Schedule は **Cloudflare の無料枠で P0 の運用を開始し、�
 次のいずれかに該当した段階で Cloudflare Workers Paid（月 $5〜）へ切り替える。**アプリ本体の書き換えは不要**で、プラン変更と [`wrangler.jsonc`](../wrangler.jsonc) の設定追加のみで移行できる。
 
 1. 実測または運用で Workers の CPU 10 ms 上限に抵触した（ログイン・30 候補投稿など）。
-2. P1 の **Cloudflare Queues**（LINE / Discord 通知の非同期配信、AI 抽出ジョブ）を導入する。
+2. P1 の **Cloudflare Queues**（LINE / Discord 通知の非同期配信、AI 抽出ジョブ）が無料枠（1 万操作/日）を超える、またはコンシューマー処理に 10 ms 超の CPU 時間が必要になった。
 3. D1 Time Travel の復旧可能期間を 7 日から 30 日へ延ばしたい。
-4. サークル数・利用者の増加で D1 の無料枠（容量 5 GB・書込 10 万行/日）に近づいた。
+4. サークル数・利用者の増加で D1 の無料枠（1 DB 500 MB・書込 10 万行/日）に近づいた。
 
 ## 3. 将来拡張（P1・P2）の実装境界
 
@@ -52,7 +52,7 @@ ShibaLab Schedule は **Cloudflare の無料枠で P0 の運用を開始し、�
 ### 認証の代替手段（大学 Google OAuth 変更への備え）
 
 - 業務テーブル（`memberships`、`events`、`polls`、`activities` 等）は Google の `sub` やメールアドレスを直接持たず、内部 UUID の `profiles.id` を参照する。
-- 大学側ポリシー変更で Google OAuth が制限された場合でも、別プロバイダ認証や管理者確認付き個人アカウント認証を追加するだけで既存データを無修正のまま引き継げる。
+- 大学側ポリシー変更で Google OAuth が制限された場合は、認証テーブル側（`profiles.google_sub` の `NOT NULL` 緩和や外部認証 ID テーブル追加、`sessions.hosted_domain` 判定の調整）の小規模マイグレーションのみで、業務データを無修正のまま引き継げる。
 
 ### 長期保守のルール
 

@@ -22,6 +22,28 @@ describe("Tokyo dates and candidate generation", () => {
     expect(result).toEqual([{ starts_at: "2026-12-07T00:00:00.000Z", ends_at: "2026-12-07T01:00:00.000Z" }]);
   });
 
+  it("jumps directly past deadlines and opening bounds without iterating every minute", () => {
+    const started = performance.now();
+    const empty = generateSlots(
+      { first: "2026-12-01", last: "2027-02-28", from: "00:00", to: "23:59", duration: 30, step: 1, weekdays: [], excluded: [], limit: 30 },
+      undefined,
+      "2027-03-01T00:00:00.000Z",
+    );
+    expect(empty).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(250);
+
+    const aligned = generateSlots(
+      { first: "2026-12-01", last: "2026-12-05", from: "09:00", to: "12:00", duration: 60, step: 20, weekdays: [], excluded: [], limit: 2 },
+      { id: "e", title: "t", kind: "exhibition", venue: "", starts_on: "2026-12-03", ends_before: "2026-12-05",
+        deadline: null, price: "", hours: "", closed_days: "", opens_at: "10:15", closes_at: "11:30",
+        closed_weekdays: [], reservation: "", source_url: "", interested: false, can_manage: true },
+      "2026-12-03T01:20:00.000Z", // 10:20 JST -> must strictly skip 10:20 and pick 10:40 (which ends 11:40 > 11:30), so next day 10:20 JST
+    );
+    expect(aligned).toEqual([
+      { starts_at: "2026-12-04T01:20:00.000Z", ends_at: "2026-12-04T02:20:00.000Z" },
+    ]);
+  });
+
   it("preserves a stable UID, line folding and status when an activity is cancelled", () => {
     const item = { id: "activity", title: "展示,東京;".repeat(30), venue: "会場\n東館",
       starts_at: "2026-12-07T00:00:00.000Z", ends_at: "2026-12-07T01:00:00.000Z",

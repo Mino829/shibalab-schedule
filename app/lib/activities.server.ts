@@ -1,4 +1,4 @@
-import { asMember, changed, DatabaseError, dbNow, guardedBatch, isoOptional, isoTime, manages, runQuery } from "./db.server";
+import { asMember, changed, DatabaseError, dbNow, guardedBatch, isoOptional, isoTime, manages, runQuery, slotsInEventWindow, slotTimesCte } from "./db.server";
 import type { Actor } from "./db.server";
 import type { Activity, ActivityAttendee } from "./schedule";
 
@@ -11,22 +11,8 @@ type ActivityAction = { kind: "attendance"; attendance: "going" | "not_going" }
 const manageable = `from actor join activities a on a.circle_id = actor.circle_id join polls p on p.id = a.poll_id
   where a.id = ? and a.cancelled_at is null and ${manages("p.created_by")}`;
 
-// Binds start, end, end, start, end. The latest event constraints are checked in the same batch as the update. Times are JST (fixed +9 hours).
-const withinEvent = `(a.event_id is null or exists (
-  select 1 from events e, (select
-    date(? / 1000.0, 'unixepoch', '+9 hours') start_day,
-    date((? - 1) / 1000.0, 'unixepoch', '+9 hours') last_day,
-    date(? / 1000.0, 'unixepoch', '+9 hours') end_day,
-    time(? / 1000.0, 'unixepoch', '+9 hours') start_time,
-    time(? / 1000.0, 'unixepoch', '+9 hours') end_time) s
-  where e.id = a.event_id and e.circle_id = a.circle_id
-    and s.start_day >= e.starts_on and s.last_day < e.ends_before
-    and not exists (select 1 from json_each(e.closed_weekdays) closed where
-      (cast(closed.value as integer) % 7 - cast(strftime('%w', s.start_day) as integer) + 7) % 7
-        <= julianday(s.last_day) - julianday(s.start_day))
-    and (e.opens_at is null or (s.start_day = s.end_day
-      and s.start_time >= substr(e.opens_at, 1, 5) || ':00' and s.end_time <= substr(e.closes_at, 1, 5) || ':00'))
-))`;
+const proposedMove = slotTimesCte("(select ? starts_at, ? ends_at)");
+const withinEvent = slotsInEventWindow("a.event_id", "a.circle_id");
 
 export async function getActivity(db: D1Database, actor: Actor, circle: string, id: string) {
   const [activity, attendees] = await runQuery(db.batch([
@@ -60,9 +46,9 @@ export async function updateActivity(db: D1Database, actor: Actor, circle: strin
     const start = Date.parse(action.start);
     const end = Date.parse(action.end);
     if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) throw new DatabaseError("invalid_data", 400);
-    const results = await guardedBatch(db, guard => asMember(db, actor, circle, `insert into write_guards
-      select ?, a.id ${manageable} and ${withinEvent}`,
-    guard, id, start, end, end, start, end), guard => [
+    const results = await guardedBatch(db, guard => asMember(db, actor, circle, `${proposedMove}
+      insert into write_guards select ?, a.id ${manageable} and ${withinEvent}`,
+    start, end, guard, id), guard => [
       db.prepare(`update activities set starts_at = ?, ends_at = ?, updated_at = ${dbNow}, version = version + 1
         where id = (select target_id from write_guards where id = ?)`).bind(start, end, guard),
       audit(db, circle, actor, "activity_move", guard),

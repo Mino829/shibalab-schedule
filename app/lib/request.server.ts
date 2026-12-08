@@ -74,10 +74,8 @@ async function csrfKey(value: string) {
 export async function csrfForDocument(state: RequestState) {
   const name = csrfName(state);
   let secret = state.cookies.get(name);
-  if (!validToken(secret)) {
-    secret = randomToken();
-    state.writeCookie(name, secret, "/", 7 * 86_400);
-  }
+  if (!validToken(secret)) secret = randomToken();
+  state.writeCookie(name, secret, "/", 7 * 86_400);
   return encodeBase64url(await crypto.subtle.sign("HMAC", await csrfKey(secret), csrfMessage));
 }
 

@@ -180,7 +180,7 @@ test("approves an invited member and takes a 30-candidate guest poll through ICS
   await expect(copy).toBeFocused();
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await copy.click();
-  await expect(page.getByRole("status")).toContainText("リンクをコピーしました");
+  await expect(page.getByRole("status").filter({ hasText: "リンクをコピーしました" })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(guestURL);
 
   const guest = await browser.newContext({ viewport: { width: 320, height: 700 }, timezoneId: "Pacific/Honolulu" });
@@ -252,7 +252,7 @@ test("approves an invited member and takes a 30-candidate guest poll through ICS
   await expect(page.getByText("ゲスト回答 1人")).toBeVisible();
   await expect(page.getByRole("button", { name: "リンクを再発行" })).toBeVisible();
   await page.getByText("調整の管理", { exact: true }).click();
-  await page.getByRole("button", { name: "回答を締め切る" }).click();
+  await confirmInDialog(page, "回答を締め切る", "締め切る");
   await expect(page.getByText("受付終了", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "回答を締め切る" })).toHaveCount(0);
   await page.getByRole("link", { name: "候補を選んで確定" }).click();
@@ -379,6 +379,10 @@ test("returns to a deep link after login and revokes the session on logout", asy
     await page.goto(deepLink);
     await expect(page.getByRole("heading", { name: "ログイン" })).toBeVisible();
     expect(new URL(page.url()).searchParams.get("next")).toBe(deepLink);
+    // A failed login attempt must preserve the deep link and explain how to recover in external browsers.
+    await googleCallback(page, owner, "personal.example");
+    await expect(page.getByRole("alert")).toContainText("外部ブラウザ");
+    expect(new URL(page.url()).searchParams.get("next")).toBe(deepLink);
     await googleCallback(page, owner, fixtureDomain);
     await expect(page).toHaveURL(`${origin}${deepLink}`);
     await expect(page.getByRole("heading", { name: "イベント", exact: true })).toBeVisible();
@@ -405,4 +409,29 @@ test("returns to a deep link after login and revokes the session on logout", asy
       expect(response.headers().location).toMatch(/^\/login\?next=/);
     } finally { await replay.close(); }
   } finally { await context.close(); }
+});
+
+test("renders desktop month calendar in JST without off-by-one dates and keeps filters synced", async ({ page }) => {
+  await signIn(page.context(), owner);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const initialDay = "2026-12-10";
+  const targetDay = "2026-12-15";
+  const labelFor = (iso: string) => DateTime.fromISO(iso, { zone: "Asia/Tokyo", locale: "ja-JP" }).toFormat("yyyy年M月d日 (ccc)");
+
+  await page.goto(`/c/${circle}?date=${initialDay}`);
+  await expect(page.locator(".fc")).toBeVisible();
+  const initialLink = page.getByRole("link", { name: labelFor(initialDay), exact: true });
+  await expect(initialLink).toHaveAttribute("aria-current", "date");
+  const targetLink = page.getByRole("link", { name: labelFor(targetDay), exact: true });
+  await targetLink.click();
+  await expect(page).toHaveURL(new RegExp(`date=${targetDay}`));
+  await expect(page.getByRole("link", { name: labelFor(targetDay), exact: true })).toHaveAttribute("aria-current", "date");
+
+  const deadlineFilter = page.getByRole("checkbox", { name: "締切" });
+  await deadlineFilter.uncheck();
+  await page.getByRole("button", { name: "適用" }).click();
+  await expect(page).toHaveURL(/filter=1/);
+  await expect(deadlineFilter).not.toBeChecked();
+  await page.getByRole("link", { name: "カレンダー", exact: true }).click();
+  await expect(deadlineFilter).toBeChecked();
 });

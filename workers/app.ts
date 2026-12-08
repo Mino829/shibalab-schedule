@@ -66,9 +66,11 @@ export default {
     }
     return response;
   },
-  async scheduled(_event, env) {
+  async scheduled(event, env) {
     try {
-      const counts = await expireRecords(env.DB);
+      // Sessions expire hourly; 90-day guest retention runs once daily at 18:17 UTC (03:17 JST) to keep D1 Free reads low.
+      const guests = new Date(event.scheduledTime).getUTCHours() === 18;
+      const counts = await expireRecords(env.DB, { guests });
       console.log(JSON.stringify({ event: "retention_completed", ...counts }));
     } catch {
       console.error(JSON.stringify({ event: "retention_failed" }));

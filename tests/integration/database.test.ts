@@ -145,7 +145,8 @@ describe("P0 with D1 migrations", () => {
       db.prepare("insert into poll_respondents (id, circle_id, poll_id, user_id) values (?, ?, ?, ?)").bind(crypto.randomUUID(), circle, id, owner),
       db.prepare("insert into sessions values (?, ?, 'shibalab.test', ?)").bind(hash("0"), student, Date.now() - 1000),
     ]);
-    await expect(expireRecords(db)).resolves.toEqual({ sessions: 1, guestResponses: 1 });
+    await expect(expireRecords(db, { guests: false })).resolves.toEqual({ sessions: 1, guestResponses: 0 });
+    await expect(expireRecords(db)).resolves.toEqual({ sessions: 0, guestResponses: 1 });
     expect(await db.prepare("select user_id from poll_respondents where poll_id = ?").bind(id).first("user_id")).toBe(owner);
     await expect(activeMembership(db, { id: student, sessionHash: hash("0") }, circle)).resolves.toBeNull();
   });
@@ -209,6 +210,29 @@ describe("P0 with D1 migrations", () => {
     }
     const activity = (await managePoll(db, admin, circle, id, "finalize", second.id))!;
     await expect(getActivity(db, admin, circle, activity)).resolves.toMatchObject({ event_id: event, venue: "変更後の会場" });
+    await expect(updateActivity(db, admin, circle, activity, {
+      kind: "move", start: `${secondDay}T02:00:00Z`, end: `${secondDay}T08:00:00.001Z`,
+    })).rejects.toMatchObject({ reason: "outside_event_window", status: 400 });
+  });
+
+  it("revalidates draft poll slots and deadline before opening", async () => {
+    const day = (offset: number) => later(24 * offset + 9).slice(0, 10);
+    const firstDay = day(3);
+    const input = { ...exhibition, title: "下書き確認用の展示", starts_on: firstDay, ends_before: day(5),
+      opens_at: "09:00", closes_at: "17:00", deadline: null };
+    const event = await saveEvent(db, admin, circle, null, input);
+    const draftId = await savePoll(db, admin, circle, null, null,
+      { ...pollInput(), event_id: event, initial_state: "draft" },
+      [{ starts_at: `${firstDay}T00:00:00Z`, ends_at: `${firstDay}T01:00:00Z` }]); // 09:00-10:00 JST
+    await saveEvent(db, admin, circle, event, { ...input, opens_at: "11:00" });
+    await expect(managePoll(db, admin, circle, draftId, "open", null))
+      .rejects.toMatchObject({ reason: "outside_event_window", status: 400 });
+    await expect(pollDetail(db, admin, circle, draftId)).resolves.toMatchObject({ state: "draft" });
+
+    await saveEvent(db, admin, circle, event, { ...input, opens_at: "09:00" });
+    await db.prepare("update polls set deadline = ? where id = ?").bind(Date.now() - 1000, draftId).run();
+    await expect(managePoll(db, admin, circle, draftId, "open", null))
+      .rejects.toMatchObject({ reason: "invalid_slots", status: 400 });
   });
 
   it("counts votes from newly approved members, includes older ballots, and excludes suspended members", async () => {
