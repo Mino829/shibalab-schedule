@@ -196,10 +196,10 @@ export function SlotBuilder({
       <div className="mode-panel-inner stack compact">
         <div className="multi-date-picker">
           <div className="multi-date-header">
-            <button type="button" className="icon-button" aria-label="前の月"
+            <button type="button" className="icon-button ghost-button" aria-label="前の月"
               onClick={() => setMonthKey(dateKey(month.minus({ months: 1 })))}><ChevronLeft size={18} aria-hidden="true" /></button>
             <strong aria-live="polite">{month.toFormat("yyyy年M月")}</strong>
-            <button type="button" className="icon-button" aria-label="次の月"
+            <button type="button" className="icon-button ghost-button" aria-label="次の月"
               onClick={() => setMonthKey(dateKey(month.plus({ months: 1 })))}><ChevronRight size={18} aria-hidden="true" /></button>
           </div>
           <div className="multi-date-weekdays" aria-hidden="true">{weekdays.map(day => <span key={day}>{day}</span>)}</div>

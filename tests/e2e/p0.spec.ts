@@ -477,4 +477,24 @@ test("uses the unified add menu, minimal event form, and calendar multi-pick pol
   await page.getByRole("button", { name: "調整を作成" }).click();
   await expect(page.getByRole("heading", { name: "複数日タップの調整" })).toBeVisible();
   await expect(page.locator("#poll-results li")).toHaveCount(2);
+
+  // Mobile layout regressions: single-row bottom tab bar, day panel visible without scroll, and no input overflow.
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto(`/c/${circle}?date=${iso1}`);
+  const navTops = await page.locator(".sidebar nav a").evaluateAll(links =>
+    links.map(link => Math.round(link.getBoundingClientRect().top)));
+  expect(new Set(navTops).size).toBe(1);
+  await expect(page.locator(".day-panel h2")).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+  await page.goto(`/c/${circle}/polls/new?date=${iso1}`);
+  await page.getByRole("button", { name: "手動で1件追加" }).click();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  const overflow = await page.evaluate(() => {
+    const form = document.querySelector("form")!;
+    const formRight = form.getBoundingClientRect().right;
+    return [...form.querySelectorAll("input")].filter(el => el.type !== "hidden")
+      .some(el => el.getBoundingClientRect().right > formRight + 1);
+  });
+  expect(overflow).toBe(false);
 });

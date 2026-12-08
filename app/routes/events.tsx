@@ -68,8 +68,8 @@ function EventEditor({ item, initialDate, back, error }: { item?: CalendarEvent;
       <Feedback message={error} />
       <div className="stack compact">
         <label className="field-label">
-          <span className="label-text">タイトル<span className="req-badge" aria-hidden="true">必須</span></span>
-          <input name="title" required maxLength={120} defaultValue={item?.title} placeholder="例 デザイン展 2026" />
+          <span className="label-text">タイトル<span className="req-mark" aria-hidden="true">*</span></span>
+          <input name="title" required maxLength={120} defaultValue={item?.title} placeholder="展示名やイベント名" />
         </label>
         <fieldset className="segment-field">
           <legend>種類</legend>
@@ -94,7 +94,7 @@ function EventEditor({ item, initialDate, back, error }: { item?: CalendarEvent;
       </div>
 
       <details className="disclosure" open={hasHours || Boolean(error) || undefined}>
-        <summary>営業時間・休館日（任意）</summary>
+        <summary>営業時間・休館日</summary>
         <div className="disclosure-body stack compact">
           <div className="form-columns">
             <TimeField name="opens_at" label="開場時刻" defaultValue={item?.opens_at?.slice(0, 5)} />
@@ -121,7 +121,7 @@ function EventEditor({ item, initialDate, back, error }: { item?: CalendarEvent;
       </details>
 
       <details className="disclosure" open={hasExtra || Boolean(error) || undefined}>
-        <summary>料金・予約・締切（任意）</summary>
+        <summary>料金・予約・締切</summary>
         <div className="disclosure-body stack compact">
           <label className="field-label"><span className="label-text">料金</span>
             <input name="price" maxLength={100} defaultValue={item?.price} placeholder="例 学生 1,000円" />

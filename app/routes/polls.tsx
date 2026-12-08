@@ -361,30 +361,30 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
 
       <div className="stack compact">
         <label className="field-label">
-          <span className="label-text">タイトル<span className="req-badge" aria-hidden="true">必須</span></span>
+          <span className="label-text">タイトル<span className="req-mark" aria-hidden="true">*</span></span>
           <input name="title" required maxLength={120} value={titleValue} onChange={e => setTitleValue(e.currentTarget.value)}
-            placeholder="例 展示見学の日程調整" />
+            placeholder="日程調整のタイトル" />
         </label>
         {events.length > 0 ? <div className="stack compact">
           <label className="field-label">
-            <span className="label-text">関連イベント（任意）</span>
+            <span className="label-text">関連イベント</span>
             <select name="event_id" value={eventId} onChange={e => handleEventChange(e.currentTarget.value)}>
-              <option value="">関連イベントなし</option>
+              <option value="">なし</option>
               {events.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
             </select>
           </label>
           {activeEvent && <p className="field-hint">{eventSummaryText(activeEvent)}</p>}
         </div> : <input type="hidden" name="event_id" value="" />}
         <label className="field-label">
-          <span className="label-text">メモ（任意）</span>
-          <textarea name="description" rows={2} maxLength={800} defaultValue={description} placeholder="集合場所や持ち物など" />
+          <span className="label-text">メモ</span>
+          <textarea name="description" rows={2} maxLength={800} defaultValue={description} placeholder="集合場所や持ち物など（任意）" />
         </label>
       </div>
 
       <section className="stack compact poll-editor-section" aria-labelledby="candidate-heading">
         <div className="section-heading">
           <h2 id="candidate-heading">候補日時</h2>
-          <span className="muted">{rows.length} / 30件 · 日本時間</span>
+          <span className="muted">{rows.length} / 30</span>
         </div>
 
         <SlotBuilder

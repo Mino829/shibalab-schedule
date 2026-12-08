@@ -1,8 +1,7 @@
-import { CalendarRange, ChevronDown, ChevronLeft, ChevronRight, List, ListChecks, Plus } from "lucide-react";
+import { CalendarRange, ChevronDown, ChevronLeft, ChevronRight, List, ListChecks, Plus, SlidersHorizontal } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Form, Link, useLocation } from "react-router";
 import type { Route } from "./+types/calendar";
-import { PageTitle } from "../components/common";
 import { membership } from "../lib/access.server";
 import { calendarWindow } from "../lib/calendar.server";
 import { dateKey, formatDate, formatTime, instant, localDate, weekdays, zone } from "../lib/schedule";
@@ -146,6 +145,7 @@ export default function Calendar({ loaderData }: Route.ComponentProps) {
   const locationKey = `${pathname}${search}`;
   const [syncedLocation, setSyncedLocation] = useState(locationKey);
   const [selectedKinds, setSelectedKinds] = useState<CalendarType[]>(filters);
+  const [filterOpen, setFilterOpen] = useState(false);
   if (syncedLocation !== locationKey) {
     setSyncedLocation(locationKey);
     setSelectedKinds(filters);
@@ -174,41 +174,50 @@ export default function Calendar({ loaderData }: Route.ComponentProps) {
   }).sort(compareEntries);
   const shown = view === "list" ? listEvents : selectedEvents;
   const back = pathname + search;
+  const isFiltered = filters.length < categories.length;
   const native = <NativeMonth selected={selected} today={today} entries={entries} toDay={to} />;
-  return <div className="stack workspace-page">
-    <PageTitle title="カレンダー">
-      <AddMenu base={base} selected={selected} />
-    </PageTitle>
-    <div className="calendar-toolbar">
-      <div className="actions">
-        <Link className="icon-button" to={to(dateKey(day.minus({ months: 1 })))} aria-label="前の月"><ChevronLeft size={19} /></Link>
-        <h2>{monthTitle}</h2>
-        <Link className="icon-button" to={to(dateKey(day.plus({ months: 1 })))} aria-label="次の月"><ChevronRight size={19} /></Link>
+  return <div className="stack workspace-page calendar-page">
+    <header className="calendar-header">
+      <div className="calendar-header-left">
+        <h1>カレンダー</h1>
+        <div className="month-nav">
+          <Link className="icon-button ghost-button" to={to(dateKey(day.minus({ months: 1 })))} aria-label="前の月"><ChevronLeft size={18} /></Link>
+          <span className="month-label">{monthTitle}</span>
+          <Link className="icon-button ghost-button" to={to(dateKey(day.plus({ months: 1 })))} aria-label="次の月"><ChevronRight size={18} /></Link>
+        </div>
       </div>
-      <nav className="view-toggle" aria-label="表示形式">
-        <Link to={to(selected, "month")} aria-current={view === "month" ? "true" : undefined}>月表示</Link>
-        <Link to={to(selected, "list")} aria-current={view === "list" ? "true" : undefined}><List size={17} aria-hidden="true" />一覧</Link>
-      </nav>
-    </div>
-    <Form method="get" className="calendar-filter">
+      <div className="calendar-header-right">
+        <button type="button" className="icon-button ghost-button filter-toggle" aria-expanded={filterOpen}
+          aria-label={isFiltered ? `絞り込み（${filters.length}/${categories.length}）` : "絞り込み"}
+          data-active={isFiltered || undefined} onClick={() => setFilterOpen(open => !open)}>
+          <SlidersHorizontal size={17} aria-hidden="true" />
+        </button>
+        <nav className="view-toggle" aria-label="表示形式">
+          <Link to={to(selected, "month")} aria-current={view === "month" ? "true" : undefined}>月</Link>
+          <Link to={to(selected, "list")} aria-current={view === "list" ? "true" : undefined}><List size={16} aria-hidden="true" /><span>一覧</span></Link>
+        </nav>
+        <AddMenu base={base} selected={selected} />
+      </div>
+    </header>
+    <Form method="get" className="calendar-filter" data-open={filterOpen || undefined} onSubmit={() => setFilterOpen(false)}>
       <input type="hidden" name="date" value={selected} /><input type="hidden" name="view" value={view} /><input type="hidden" name="filter" value="1" />
       <fieldset><legend className="sr-only">表示する予定</legend>
-        {categories.map(type => <label key={type}>
+        {categories.map(type => <label key={type} className="filter-chip">
           <input type="checkbox" name="kind" value={type} checked={selectedKinds.includes(type)}
             onChange={event => {
               const { checked } = event.currentTarget;
               setSelectedKinds(current => checked ? categories.filter(item => item === type || current.includes(item))
                 : current.filter(item => item !== type));
             }} />
-          <span className={`legend-dot cal-${type}`} aria-hidden="true" />{legend[type]}
+          <span className={`legend-dot cal-${type}`} aria-hidden="true" /><span>{legend[type]}</span>
         </label>)}
-      </fieldset><button className="button secondary" type="submit">適用</button>
+      </fieldset><button className="button secondary compact-button" type="submit">適用</button>
     </Form>
     <div className={view === "list" ? "calendar-layout list-only" : "calendar-layout"}>
-      {view === "month" && <section className="panel calendar-panel" aria-label={`${monthTitle}のカレンダー`}>
+      {view === "month" && <section className="calendar-panel" aria-label={`${monthTitle}のカレンダー`}>
         {large ? <Suspense fallback={native}><MonthCalendar date={selected} entries={entries} toDay={to} back={back} /></Suspense> : native}
       </section>}
-      <section className="panel day-panel">
+      <section className="day-panel">
         <div className="section-heading"><h2>{view === "list" ? `${monthTitle}の予定` : formatDate(selected)}</h2><span className="muted">{shown.length}件</span></div>
         {shown.length ? <ul className="item-list">
           {shown.map(item => <li key={item.id}>

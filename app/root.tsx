@@ -16,10 +16,10 @@ export function Layout({ children }: { children: ReactNode }) {
   return <html lang="ja">
     <head>
       <meta charSet="utf-8" />
-      <meta name="viewport" content="width=device-width, initial-scale=1" />
+      <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
       <meta name="color-scheme" content="light dark" />
-      <meta name="theme-color" content="#f6f7fa" media="(prefers-color-scheme: light)" />
-      <meta name="theme-color" content="#0f151e" media="(prefers-color-scheme: dark)" />
+      <meta name="theme-color" content="#f7f7f8" media="(prefers-color-scheme: light)" />
+      <meta name="theme-color" content="#0b0b0d" media="(prefers-color-scheme: dark)" />
       <meta property="og:title" content="ShibaLab Schedule" />
       <title>ShibaLab Schedule</title>
       <link rel="icon" type="image/svg+xml" href="/icon.svg" />
