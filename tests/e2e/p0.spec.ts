@@ -68,8 +68,10 @@ test("chooses a candidate date with the keyboard before setting a deadline", asy
   await page.setViewportSize({ width: 390, height: 800 });
   await page.goto(`/c/${circle}`);
   await expect(page.getByRole("link", { name: "今日", exact: true })).toHaveCount(0);
-  await page.getByRole("link", { name: "日程調整を作成" }).click();
+  await page.locator(".add-menu > summary").click();
+  await page.getByRole("link", { name: /日程調整を作成/ }).click();
   await page.getByLabel("タイトル").fill("キーボードで選ぶ日程");
+  await page.getByRole("button", { name: "手動で1件追加" }).click();
 
   const row = page.getByRole("group", { name: "候補 1", exact: true });
   const field = row.getByLabel("日付", { exact: true });
@@ -86,15 +88,16 @@ test("chooses a candidate date with the keyboard before setting a deadline", asy
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(openCalendar).toBeFocused();
-  await row.getByLabel("開始時刻").fill("２３３０");
-  await row.getByLabel("終了時刻").fill("0030");
+  await row.getByLabel("開始時刻").fill("23:30");
+  await row.getByLabel("終了時刻").fill("00:30");
   await row.getByText("終了日を変更").click();
   await row.getByLabel("終了日", { exact: true }).fill(candidate.plus({ days: 1 }).toISODate()!);
   const deadline = page.getByRole("group", { name: "回答締切の日時（日本時間）" });
   await deadline.getByLabel("日付", { exact: true }).fill(candidate.toISODate()!);
-  await deadline.getByLabel("時刻", { exact: true }).fill("2359");
+  await deadline.getByLabel("時刻", { exact: true }).fill("23:59");
   await page.getByRole("button", { name: "調整を作成" }).click();
   await expect(page.getByRole("alert")).toContainText("締切はすべての候補より前に設定してください");
+  await page.getByRole("button", { name: "候補 1を編集" }).click();
   await expect(row.getByLabel("開始時刻")).toHaveValue("23:30");
   await expect(row.getByLabel("終了日", { exact: true })).toHaveValue(candidate.plus({ days: 1 }).toISODate()!);
   await deadline.getByLabel("日付", { exact: true }).fill(now.plus({ days: 1 }).toISODate()!);
@@ -153,22 +156,21 @@ test("approves an invited member and takes a 30-candidate guest poll through ICS
   await expect(page.getByRole("link", { name: /学内展示/ })).toContainText("興味あり 1人");
   await page.goto(eventURL);
   await page.getByRole("link", { name: "訪問の日程を調整" }).click();
-  await page.getByText("候補日をまとめて作る", { exact: true }).click();
-  await page.getByLabel("期間の開始", { exact: true }).fill(date);
-  await page.getByLabel("期間の最終日", { exact: true }).fill(nextDate);
+  await page.getByRole("tab", { name: "条件から自動作成" }).click();
+  await expect(page.getByLabel("期間の開始", { exact: true })).toHaveValue(date);
+  await expect(page.getByLabel("期間の最終日", { exact: true })).toHaveValue(nextDate);
   await page.getByLabel("時間帯の終了").fill("14:00");
   await page.getByLabel("所要時間（分）").fill("30");
+  await page.getByText("細かい条件（刻み幅・上限・除外日）", { exact: true }).click();
   await page.getByLabel("刻み幅（分）").fill("15");
   await page.getByLabel("候補数の上限").fill("30");
   await page.getByRole("button", { name: "候補一覧を作る" }).click();
   await expect(page.getByText("30件の候補を作成しました。")).toBeFocused();
-  await expect(page.getByRole("button", { name: "候補一覧を作る" })).toBeHidden();
-  await page.getByRole("link", { name: "回答締切を入力する" }).click();
+  await page.getByRole("link", { name: "回答締切を確認する" }).click();
   await expect(page.getByRole("heading", { name: "回答締切", exact: true })).toBeFocused();
   await expect(page.locator(".candidate-row")).toHaveCount(30);
   const [deadlineDay, deadlineTime] = deadline.split("T");
   const cutoff = page.getByRole("group", { name: "回答締切の日時（日本時間）" });
-  await expect(cutoff.getByLabel("日付", { exact: true })).toHaveValue("");
   await cutoff.getByLabel("日付", { exact: true }).fill(deadlineDay);
   await cutoff.getByLabel("時刻", { exact: true }).fill(deadlineTime);
   await page.getByRole("button", { name: "調整を作成" }).click();
@@ -277,8 +279,8 @@ test("approves an invited member and takes a 30-candidate guest poll through ICS
   const originalCalendar = await response.text();
   expect(originalCalendar).toMatch(/UID:[a-f0-9-]+@127\.0\.0\.1[\s\S]*SUMMARY:学内展示/);
   const uid = originalCalendar.match(/^UID:[^\r\n]+/m)![0];
-  await page.getByRole("group", { name: "開始", exact: true }).getByLabel("時刻").fill("1100");
-  await page.getByRole("group", { name: "終了", exact: true }).getByLabel("時刻").fill("1200");
+  await page.getByRole("group", { name: "開始", exact: true }).getByLabel("時刻").fill("11:00");
+  await page.getByRole("group", { name: "終了", exact: true }).getByLabel("時刻").fill("12:00");
   await page.getByRole("button", { name: "日時を変更" }).click();
   await expect(page.getByText("11:00〜12:00", { exact: false })).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: "日時を変更しました。" })).toBeVisible();
@@ -434,4 +436,45 @@ test("renders desktop month calendar in JST without off-by-one dates and keeps f
   await expect(deadlineFilter).not.toBeChecked();
   await page.getByRole("link", { name: "カレンダー", exact: true }).click();
   await expect(deadlineFilter).toBeChecked();
+});
+
+test("uses the unified add menu, minimal event form, and calendar multi-pick poll creation", async ({ page }) => {
+  await signIn(page.context(), owner);
+  const now = DateTime.now().setZone("Asia/Tokyo");
+  const day1 = now.plus({ days: 4 });
+  const day2 = day1.plus({ days: 1 });
+  const iso1 = day1.toISODate()!;
+  const iso2 = day2.toISODate()!;
+
+  // Calendar add menu carries the selected date into the minimal event form.
+  await page.goto(`/c/${circle}?date=${iso1}`);
+  await page.locator(".add-menu > summary").click();
+  await page.getByRole("link", { name: /イベントを登録/ }).click();
+  await expect(page.getByLabel("会期の開始", { exact: true })).toHaveValue(iso1);
+  await expect(page.getByLabel("会期の最終日", { exact: true })).toHaveValue(iso1);
+  await expect(page.getByLabel("開場時刻")).toBeHidden();
+  await page.getByLabel("会期の開始", { exact: true }).fill(iso2);
+  await expect(page.getByLabel("会期の最終日", { exact: true })).toHaveValue(iso2);
+  await page.getByLabel("タイトル").fill("ワンタップ確認イベント");
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "ワンタップ確認イベント" })).toBeVisible();
+
+  // Calendar multi-day tap + time preset + auto-suggested deadline creates a poll without typing times.
+  await page.goto(`/c/${circle}?date=${iso1}`);
+  await page.locator(".add-menu > summary").click();
+  await page.getByRole("link", { name: /日程調整を作成/ }).click();
+  await page.getByLabel("タイトル").fill("複数日タップの調整");
+  const day2Label = day2.setLocale("ja-JP").toFormat("M月d日 (ccc)");
+  if (day2.month !== day1.month) {
+    await page.locator(".multi-date-header").getByRole("button", { name: "次の月" }).click();
+  }
+  await page.getByRole("button", { name: day2Label, exact: true }).click();
+  await page.getByRole("button", { name: "午後 13:00-16:00" }).click();
+  await page.getByRole("button", { name: "選択した 2 日を候補に追加" }).click();
+  await expect(page.locator(".slot-item")).toHaveCount(2);
+  const cutoff = page.getByRole("group", { name: "回答締切の日時（日本時間）" });
+  await expect(cutoff.getByLabel("日付", { exact: true })).not.toHaveValue("");
+  await page.getByRole("button", { name: "調整を作成" }).click();
+  await expect(page.getByRole("heading", { name: "複数日タップの調整" })).toBeVisible();
+  await expect(page.locator("#poll-results li")).toHaveCount(2);
 });

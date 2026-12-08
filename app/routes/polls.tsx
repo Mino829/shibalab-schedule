@@ -1,4 +1,5 @@
-import { Plus } from "lucide-react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
+import { DateTime } from "luxon";
 import { useEffect, useRef, useState } from "react";
 import { data, Link, redirect } from "react-router";
 import { z } from "zod";
@@ -6,6 +7,8 @@ import type { Route } from "./+types/polls";
 import { ConfirmDialog, Feedback, PageTitle, ShareLink, StatusMessage } from "../components/common";
 import { DateField, DateTimeFields, TimeField } from "../components/date-time";
 import { Form } from "../components/form";
+import { SlotBuilder, slotsToRows } from "../components/slot-builder";
+import type { CandidateRow } from "../components/slot-builder";
 import { VotingFields } from "../components/voting";
 import { membership } from "../lib/access.server";
 import { listEvents } from "../lib/events.server";
@@ -13,7 +16,7 @@ import { calendarBack, date, dateTimeFormValue, ids, requiredInstant, text, time
 import { listPolls, pollDetail } from "../lib/poll-read.server";
 import { managePoll, savePoll } from "../lib/poll-write.server";
 import { actionError, randomToken, readForm, tokenHash } from "../lib/request.server";
-import { formatInstant, formatSlot, generateSlots, localInputToUtc, normalizeTimeInput, readVotes, timeInput, weekdays } from "../lib/schedule";
+import { dateKey, eventWindowText, formatDate, formatInstant, formatSlot, generateSlots, localDate, localInputToUtc, normalizeTimeInput, readVotes, timeInput, weekdays, zone } from "../lib/schedule";
 import type { CalendarEvent, PollDetail, SlotInput, Votes } from "../lib/schedule";
 import { memberVote } from "../lib/vote.server";
 
@@ -35,7 +38,7 @@ const savedMessages: Partial<Record<"open" | "close" | "unshare" | "cancel" | "i
 
 function readCandidateCount(value: string) {
   const count = Number(value);
-  return Number.isInteger(count) && count >= 1 && count <= 30 ? count : null;
+  return Number.isInteger(count) && count >= 0 && count <= 30 ? count : null;
 }
 
 function candidateFields(form: URLSearchParams, values: Record<string, string>) {
@@ -67,11 +70,14 @@ export async function loader({ context, params, request }: Route.LoaderArgs) {
   if (parsed.success && !poll) throw new Response(null, { status: 404 });
   const editing = creating || (poll?.can_manage === true && query.get("edit") === "1");
   const now = Date.now();
+  const today = dateKey(DateTime.fromMillis(now, { zone }));
+  const requestedDate = query.get("date") ?? "";
+  const initialDate = creating && /^(?!0000)\d{4}-\d{2}-\d{2}$/.test(requestedDate) && localDate(requestedDate).isValid ? requestedDate : "";
   const snapshot = editing ? { events: await listEvents(state.env.DB, actor, circle.id), polls: [] }
     : listing ? { events: [], polls: (await listPolls(state.env.DB, actor, circle.id)).map(item => ({
       ...item, statusLabel: item.state === "open" && Date.parse(item.deadline) <= now ? "受付終了" : states[item.state],
     })) } : null;
-  return { base, poll, editing, snapshot, back, event: query.get("event") ?? "",
+  return { base, poll, editing, snapshot, back, event: query.get("event") ?? "", today, initialDate,
     accepting: poll?.state === "open" && Date.parse(poll.deadline) > now };
 }
 
@@ -109,9 +115,9 @@ export async function action({ context, params }: Route.ActionArgs) {
         return starts_at && ends_at && starts_at < ends_at ? [{ starts_at, ends_at }] : [];
       });
       if (!slots.length || slots.length !== pairs.length) {
-        return data<PollAction>({ ...editorState, error: "候補の日付と、開始・終了の時刻を確認してください。" }, { status: 400 });
+        return data<PollAction>({ ...editorState, error: "候補を1件以上追加し、日付と開始・終了時刻を確認してください。" }, { status: 400 });
       }
-      const fields = pollFields.safeParse({ ...values, deadline: deadlineInput });
+      const fields = pollFields.safeParse({ ...values, event_id: values.event_id ?? "", deadline: deadlineInput });
       if (!fields.success) return data<PollAction>({ ...editorState, error: "タイトルと回答締切の日付・時刻を確認してください。" }, { status: 400 });
       const result = await savePoll(state.env.DB, actor, circle.id, pollId,
         pollId ? z.coerce.number().int().positive().parse(form.get("version")) : null,
@@ -158,115 +164,347 @@ function ConfirmPollAction({ intent, value, description }: { intent: keyof typeo
   </ConfirmDialog>;
 }
 
-type CandidateRow = { key: number; day: string; start: string; end: string; endDay: string };
-const blankCandidate = (key: number): CandidateRow => ({ key, day: "", start: "", end: "", endDay: "" });
+function isRowComplete(row: CandidateRow) {
+  return Boolean(row.day && row.start && row.end);
+}
 
-function Editor({ poll, events, event, base, result }: {
-  poll: PollDetail | null; events: CalendarEvent[]; event: string; base: string; result?: PollAction;
+function rowSignature(row: Omit<CandidateRow, "key">) {
+  return `${row.day}|${row.start}|${row.endDay || row.day}|${row.end}`;
+}
+
+function compareRows(a: CandidateRow, b: CandidateRow) {
+  if (!a.day && !b.day) return a.key - b.key;
+  if (!a.day) return 1;
+  if (!b.day) return -1;
+  return `${a.day}T${a.start}`.localeCompare(`${b.day}T${b.start}`) || `${a.endDay || a.day}T${a.end}`.localeCompare(`${b.endDay || b.day}T${b.end}`);
+}
+
+function formatRowSummary(row: CandidateRow) {
+  if (!isRowComplete(row)) return "未入力の候補";
+  const endPrefix = row.endDay && row.endDay !== row.day ? `${formatDate(row.endDay)} ` : "";
+  return `${formatDate(row.day)} ${row.start}〜${endPrefix}${row.end}`;
+}
+
+function suggestDeadlineForRows(rows: CandidateRow[]) {
+  const starts = rows
+    .filter(row => row.day && row.start)
+    .map(row => localDate(`${row.day}T${row.start}`))
+    .filter(dt => dt.isValid)
+    .sort((a, b) => a.toMillis() - b.toMillis());
+  const earliest = starts[0];
+  if (!earliest) return "";
+  const now = DateTime.now().setZone(zone);
+  const prevEvening = earliest.minus({ days: 1 }).set({ hour: 23, minute: 59, second: 0, millisecond: 0 });
+  if (prevEvening > now.plus({ minutes: 5 }) && prevEvening < earliest) return prevEvening.toFormat("yyyy-LL-dd'T'HH:mm");
+  const hourBefore = earliest.minus({ hours: 1 }).set({ second: 0, millisecond: 0 });
+  if (hourBefore > now.plus({ minutes: 5 })) return hourBefore.toFormat("yyyy-LL-dd'T'HH:mm");
+  const tenBefore = earliest.minus({ minutes: 10 }).set({ second: 0, millisecond: 0 });
+  if (tenBefore > now) return tenBefore.toFormat("yyyy-LL-dd'T'HH:mm");
+  return "";
+}
+
+function eventSummaryText(event: CalendarEvent) {
+  const parts = [`会期 ${eventWindowText(event)}`];
+  if (event.opens_at && event.closes_at) parts.push(`営業時間 ${event.opens_at.slice(0, 5)}〜${event.closes_at.slice(0, 5)}`);
+  if (event.closed_weekdays.length) parts.push(`${event.closed_weekdays.map(n => weekdays[n - 1]).join("・")}休館`);
+  return parts.join(" · ");
+}
+
+function Editor({ poll, events, event, today, initialDate, base, result }: {
+  poll: PollDetail | null; events: CalendarEvent[]; event: string; today: string; initialDate: string; base: string; result?: PollAction;
 }) {
   const previous = result?.rows?.length ? result.rows : poll?.slots ?? [];
   const get = (name: string, fallback: string = "") => result?.values?.[name] ?? fallback;
-  const [rows, setRows] = useState(() => {
+  const initialEventId = get("event_id", poll?.event_id ?? event);
+  const initialEvent = events.find(item => item.id === initialEventId);
+  const [titleValue, setTitleValue] = useState(() => get("title", poll?.title ?? initialEvent?.title ?? ""));
+  const [eventId, setEventId] = useState(initialEventId);
+  const activeEvent = events.find(item => item.id === eventId);
+
+  const [rows, setRows] = useState<CandidateRow[]>(() => {
     const count = readCandidateCount(get("candidate_count"));
     if (!result?.rows?.length && count !== null) return Array.from({ length: count }, (_, key) => ({
       key, day: get(`slot_${key}_start_date`), start: get(`slot_${key}_start_time`),
       end: get(`slot_${key}_end_time`), endDay: get(`slot_${key}_end_date`),
     }));
-    if (!previous.length) return [blankCandidate(0)];
-    return previous.map((row, key) => {
-      const [day, start] = timeInput(row.starts_at).split("T");
-      const [endDay, end] = timeInput(row.ends_at).split("T");
-      return { key, day, start, end, endDay: endDay === day ? "" : endDay };
-    });
+    if (!previous.length) return [];
+    return slotsToRows(previous, 0);
   });
+  const [editingKeys, setEditingKeys] = useState<number[]>(() =>
+    rows.filter(row => !isRowComplete(row)).map(row => row.key));
   const nextKey = useRef(rows.length);
-  const generated = useRef<HTMLParagraphElement>(null);
+
+  const initialDeadline = result?.values?.deadline_date !== undefined
+    ? `${get("deadline_date")}T${get("deadline_time")}`
+    : get("deadline", poll ? timeInput(poll.deadline) : "");
+  const [deadlineValue, setDeadlineValue] = useState(initialDeadline);
+  const [deadlineAuto, setDeadlineAuto] = useState(false);
+  const [deadlineTouched, setDeadlineTouched] = useState(Boolean(initialDeadline || poll));
+
+  const [statusMessage, setStatusMessage] = useState(() =>
+    result?.generating && result.rows?.length ? `${result.rows.length}件の候補を作成しました。` : "");
+  const [clientError, setClientError] = useState("");
+  const statusRef = useRef<HTMLParagraphElement>(null);
   const deadlineHeading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => { generated.current?.focus(); }, []);
+  const shouldFocusStatus = useRef(Boolean(result?.generating && result.rows?.length));
+
+  useEffect(() => {
+    if (shouldFocusStatus.current && statusMessage) {
+      shouldFocusStatus.current = false;
+      statusRef.current?.focus();
+    }
+  }, [statusMessage]);
+
   const description = get("description", poll?.description);
-  const eventId = get("event_id", poll?.event_id ?? event);
-  const deadline = poll ? timeInput(poll.deadline) : "";
-  const deadlineValue = result?.values?.deadline_date !== undefined
-    ? `${get("deadline_date")}T${get("deadline_time")}` : get("deadline", deadline);
+
+  function maybeAutoFillDeadline(nextRows: CandidateRow[]) {
+    if (deadlineTouched || deadlineValue) return;
+    const suggested = suggestDeadlineForRows(nextRows);
+    if (suggested) {
+      setDeadlineValue(suggested);
+      setDeadlineAuto(true);
+    }
+  }
+
+  function handleEventChange(nextId: string) {
+    const prevEvent = events.find(item => item.id === eventId);
+    const nextEvent = events.find(item => item.id === nextId);
+    setEventId(nextId);
+    if (nextEvent && (!titleValue.trim() || titleValue === prevEvent?.title)) {
+      setTitleValue(nextEvent.title);
+    }
+  }
+
+  function addPickedSlots(entries: Omit<CandidateRow, "key">[]) {
+    setClientError("");
+    const existingSigs = new Set(rows.map(rowSignature));
+    const additions: CandidateRow[] = [];
+    for (const entry of entries) {
+      if (rows.length + additions.length >= 30) break;
+      const sig = rowSignature(entry);
+      if (existingSigs.has(sig)) continue;
+      existingSigs.add(sig);
+      additions.push({ ...entry, key: nextKey.current++ });
+    }
+    if (!additions.length) {
+      setClientError("選択した候補はすべて追加済みか、上限（30件）に達しています。");
+      return;
+    }
+    const merged = [...rows, ...additions].sort(compareRows);
+    setRows(merged);
+    shouldFocusStatus.current = true;
+    setStatusMessage(`${additions.length}件の候補を追加しました。`);
+    maybeAutoFillDeadline(merged);
+  }
+
+  function replaceGeneratedSlots(slots: SlotInput[], message: string) {
+    setClientError("");
+    const nextRows = slotsToRows(slots, nextKey.current);
+    nextKey.current += nextRows.length;
+    setRows(nextRows);
+    setEditingKeys([]);
+    shouldFocusStatus.current = true;
+    setStatusMessage(message);
+    maybeAutoFillDeadline(nextRows);
+  }
+
+  function addManualRow() {
+    if (rows.length >= 30) return;
+    setClientError("");
+    const lastRow = rows[rows.length - 1];
+    const nextDay = lastRow?.day && localDate(lastRow.day).isValid
+      ? dateKey(localDate(lastRow.day).plus({ days: 1 }))
+      : activeEvent?.starts_on || initialDate || dateKey(localDate(today).plus({ days: 1 }));
+    const start = lastRow?.start || activeEvent?.opens_at?.slice(0, 5) || "13:00";
+    const end = lastRow?.end || activeEvent?.closes_at?.slice(0, 5) || "16:00";
+    const key = nextKey.current++;
+    const nextRows = [...rows, { key, day: nextDay, start, end, endDay: "" }];
+    setRows(nextRows);
+    setEditingKeys(current => [...current, key]);
+    maybeAutoFillDeadline(nextRows);
+  }
+
+  function updateRow(key: number, patch: Partial<Omit<CandidateRow, "key">>) {
+    setRows(current => current.map(row => row.key === key ? { ...row, ...patch } : row));
+  }
+
+  function removeRow(key: number) {
+    setRows(current => current.filter(row => row.key !== key));
+    setEditingKeys(current => current.filter(id => id !== key));
+  }
+
+  function toggleEditRow(key: number) {
+    setEditingKeys(current => current.includes(key) ? current.filter(id => id !== key) : [...current, key]);
+  }
+
+  const suggestedPrevDay = suggestDeadlineForRows(rows);
+  const in3Days = `${dateKey(localDate(today).plus({ days: 3 }))}T23:59`;
+  const in7Days = `${dateKey(localDate(today).plus({ days: 7 }))}T23:59`;
+  const initialConditions = {
+    first: get("first", activeEvent?.starts_on ?? initialDate ?? ""),
+    last: get("last", activeEvent ? dateKey(localDate(activeEvent.ends_before).minus({ days: 1 })) : initialDate ?? ""),
+    from: get("from", activeEvent?.opens_at?.slice(0, 5) ?? "10:00"),
+    to: get("to", activeEvent?.closes_at?.slice(0, 5) ?? "18:00"),
+    weekdays: result?.days ?? [],
+    duration: get("duration", "60"),
+    step: get("step", "60"),
+    limit: get("limit", "10"),
+    excluded: get("excluded", ""),
+  };
+
   return <div className="workspace-page stack narrow-page">
     <PageTitle title={poll ? "日程調整を編集" : "日程調整を作成"}><Link className="button secondary" to={`${base}/polls${poll ? `/${poll.id}` : ""}`}>戻る</Link></PageTitle>
     <Form method="post" className="panel stack form-panel">
-      <Feedback message={result?.error} />
+      <Feedback message={clientError || result?.error} />
       {poll && <input type="hidden" name="version" value={poll.version} />}
       <input type="hidden" name="candidate_count" value={rows.length} />
-      <label>タイトル<input name="title" required maxLength={120} defaultValue={get("title", poll?.title ?? events.find(e => e.id === event)?.title)} /></label>
+
+      <div className="stack compact">
+        <label className="field-label">
+          <span className="label-text">タイトル<span className="req-badge" aria-hidden="true">必須</span></span>
+          <input name="title" required maxLength={120} value={titleValue} onChange={e => setTitleValue(e.currentTarget.value)}
+            placeholder="例 展示見学の日程調整" />
+        </label>
+        {events.length > 0 ? <div className="stack compact">
+          <label className="field-label">
+            <span className="label-text">関連イベント（任意）</span>
+            <select name="event_id" value={eventId} onChange={e => handleEventChange(e.currentTarget.value)}>
+              <option value="">関連イベントなし</option>
+              {events.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+            </select>
+          </label>
+          {activeEvent && <p className="field-hint">{eventSummaryText(activeEvent)}</p>}
+        </div> : <input type="hidden" name="event_id" value="" />}
+        <label className="field-label">
+          <span className="label-text">メモ（任意）</span>
+          <textarea name="description" rows={2} maxLength={800} defaultValue={description} placeholder="集合場所や持ち物など" />
+        </label>
+      </div>
+
       <section className="stack compact poll-editor-section" aria-labelledby="candidate-heading">
-        <div className="section-heading"><h2 id="candidate-heading">候補日</h2><p className="muted">日本時間・24時間表記</p></div>
-        {result?.generating && !!result.rows?.length && <div className="section-heading">
-          <p role="status" ref={generated} tabIndex={-1} className="feedback success">{result.rows.length}件の候補を作成しました。</p>
-          <a className="button secondary" href="#deadline-heading" onClick={event => {
-            event.preventDefault();
+        <div className="section-heading">
+          <h2 id="candidate-heading">候補日時</h2>
+          <span className="muted">{rows.length} / 30件 · 日本時間</span>
+        </div>
+
+        <SlotBuilder
+          today={today}
+          initialDate={initialDate}
+          activeEvent={activeEvent}
+          existingCount={rows.length}
+          deadlineValue={deadlineValue}
+          defaultTab={result?.generating ? "auto" : "pick"}
+          initialConditions={initialConditions}
+          onAddSlots={addPickedSlots}
+          onReplaceSlots={replaceGeneratedSlots}
+          onError={message => { setClientError(message); setStatusMessage(""); }}
+        />
+
+        {statusMessage && <div className="section-heading">
+          <p role="status" ref={statusRef} tabIndex={-1} className="feedback success">{statusMessage}</p>
+          <a className="button secondary" href="#deadline-heading" onClick={e => {
+            e.preventDefault();
             deadlineHeading.current?.focus();
-          }}>回答締切を入力する</a>
+          }}>回答締切を確認する</a>
         </div>}
-        {rows.map((row, index) => {
-          const prefix = `slot_${index}`;
-          return <fieldset key={row.key} className="candidate-row">
-            <legend>候補 {index + 1}</legend>
-            <div className="candidate-fields">
-              <DateField name={`${prefix}_start_date`} label="日付" defaultValue={row.day} />
-              <TimeField name={`${prefix}_start_time`} label="開始時刻" defaultValue={row.start} />
-              <TimeField name={`${prefix}_end_time`} label="終了時刻" defaultValue={row.end} />
+
+        <div className="candidate-list-block stack compact">
+          <div className="section-heading">
+            <h3 className="subheading">追加済みの候補</h3>
+            <div className="actions">
+              {rows.length < 30 && <button type="button" className="button secondary compact-button" onClick={addManualRow}>
+                <Plus aria-hidden="true" size={15} />手動で1件追加
+              </button>}
+              {rows.length >= 2 && <button type="button" className="button text-button compact-button" onClick={() => {
+                setRows([]);
+                setEditingKeys([]);
+                setStatusMessage("");
+              }}>すべて削除</button>}
             </div>
-            <div className="actions candidate-options">
-              <details className="candidate-end-day" open={!!row.endDay || undefined}>
-                <summary>終了日を変更</summary>
-                <DateField name={`${prefix}_end_date`} label="終了日" defaultValue={row.endDay} />
-              </details>
-              {rows.length > 1 && <button aria-label={`候補 ${index + 1}を削除`} className="button text-button" type="button"
-                onClick={() => setRows(current => current.filter(entry => entry.key !== row.key))}>削除</button>}
+          </div>
+
+          {rows.length === 0 ? (
+            <p className="empty-box">まだ候補がありません。上のカレンダーから日付を選んで追加するか、「手動で1件追加」を押してください。</p>
+          ) : (
+            <div className="slot-list">
+              {rows.map((row, index) => {
+                const prefix = `slot_${index}`;
+                const expanded = editingKeys.includes(row.key) || !isRowComplete(row);
+                if (!expanded) {
+                  return <div key={row.key} className="candidate-row slot-item">
+                    <input type="hidden" name={`${prefix}_start_date`} value={row.day} />
+                    <input type="hidden" name={`${prefix}_start_time`} value={row.start} />
+                    <input type="hidden" name={`${prefix}_end_time`} value={row.end} />
+                    <input type="hidden" name={`${prefix}_end_date`} value={row.endDay} />
+                    <span className="slot-summary">
+                      <span className="slot-index">{index + 1}</span>
+                      <strong>{formatRowSummary(row)}</strong>
+                    </span>
+                    <span className="slot-actions">
+                      <button type="button" className="button text-button compact-button" aria-label={`候補 ${index + 1}を編集`}
+                        onClick={() => toggleEditRow(row.key)}><Pencil size={15} aria-hidden="true" />編集</button>
+                      <button type="button" className="icon-button compact-icon" aria-label={`候補 ${index + 1}を削除`}
+                        onClick={() => removeRow(row.key)}><Trash2 size={16} aria-hidden="true" /></button>
+                    </span>
+                  </div>;
+                }
+                return <fieldset key={row.key} className="candidate-row editing">
+                  <legend>候補 {index + 1}</legend>
+                  <div className="candidate-fields">
+                    <DateField name={`${prefix}_start_date`} label="日付" value={row.day} onChange={day => updateRow(row.key, { day })} />
+                    <TimeField name={`${prefix}_start_time`} label="開始時刻" value={row.start} onChange={start => updateRow(row.key, { start })} />
+                    <TimeField name={`${prefix}_end_time`} label="終了時刻" value={row.end} onChange={end => updateRow(row.key, { end })} />
+                  </div>
+                  <div className="actions candidate-options">
+                    <details className="candidate-end-day" open={!!row.endDay || undefined}>
+                      <summary>終了日を変更</summary>
+                      <DateField name={`${prefix}_end_date`} label="終了日" value={row.endDay} onChange={endDay => updateRow(row.key, { endDay })} />
+                    </details>
+                    <div className="actions">
+                      {isRowComplete(row) && <button type="button" className="button secondary compact-button"
+                        onClick={() => toggleEditRow(row.key)}>完了</button>}
+                      <button aria-label={`候補 ${index + 1}を削除`} className="button text-button compact-button" type="button"
+                        onClick={() => removeRow(row.key)}>削除</button>
+                    </div>
+                  </div>
+                </fieldset>;
+              })}
             </div>
-          </fieldset>;
-        })}
-        {rows.length < 30 && <div><button type="button" className="button secondary" onClick={() => {
-          const row = blankCandidate(nextKey.current++);
-          setRows(current => [...current, row]);
-        }}><Plus aria-hidden="true" size={16} />候補日を追加</button></div>}
-        <details open={!!(result?.generating && result.error) || undefined} className="generator">
-        <summary>候補日をまとめて作る</summary>
-        <div className="stack">
-          <div className="form-columns"><DateField name="first" label="期間の開始" defaultValue={get("first")} />
-            <DateField name="last" label="期間の最終日" defaultValue={get("last")} /></div>
-          <div className="form-columns"><TimeField name="from" label="時間帯の開始" defaultValue={get("from", "10:00")} />
-            <TimeField name="to" label="時間帯の終了" defaultValue={get("to", "18:00")} /></div>
-          <fieldset className="inline-fieldset"><legend>曜日</legend>{weekdays.map((day, index) => <label key={day}>
-            <input type="checkbox" name="weekdays" value={index + 1} defaultChecked={result?.days?.includes(String(index + 1))} />{day}
-          </label>)}</fieldset>
-          <div className="form-columns three"><label>所要時間（分）<input name="duration" type="number" min={1} max={1440} defaultValue={get("duration", "60")} /></label>
-            <label>刻み幅（分）<input name="step" type="number" min={1} max={1440} defaultValue={get("step", "60")} /></label>
-            <label>候補数の上限<input name="limit" type="number" min={1} max={30} defaultValue={get("limit", "10")} /></label></div>
-          <label>除外日（YYYY-MM-DD、空白区切り）<input name="excluded" defaultValue={get("excluded")} /></label>
-          <div><button className="button secondary" type="submit" name="intent" value="generate" formNoValidate>候補一覧を作る</button></div>
+          )}
         </div>
-        </details>
       </section>
+
       <section className="stack compact poll-editor-section" aria-labelledby="deadline-heading">
-        <div className="section-heading"><h2 ref={deadlineHeading} id="deadline-heading" tabIndex={-1}>回答締切</h2><p className="muted">日本時間・24時間表記</p></div>
-        <DateTimeFields name="deadline" label="回答締切の日時（日本時間）" defaultValue={deadlineValue} required hideLegend />
-      </section>
-      <details className="generator" open={Boolean(description || eventId) || undefined}>
-        <summary>任意の設定</summary>
-        <div className="stack compact">
-          <label>説明<textarea name="description" rows={2} maxLength={800} defaultValue={description} /></label>
-          <label>関連イベント<select name="event_id" defaultValue={eventId}>
-            <option value="">関連イベントなし</option>{events.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>
+        <div className="section-heading">
+          <h2 ref={deadlineHeading} id="deadline-heading" tabIndex={-1}>回答締切</h2>
+          <p className="muted">日本時間</p>
         </div>
-      </details>
-      <div className="actions"><button type="submit" className="button primary" name="intent" value="save">{poll ? "変更を保存" : "調整を作成"}</button>
-        {!poll && <button type="submit" className="button secondary" name="intent" value="draft">下書きに保存</button>}</div>
+        <div className="chip-row" role="group" aria-label="回答締切のプリセット">
+          {suggestedPrevDay && <button type="button" className="chip" aria-pressed={deadlineValue === suggestedPrevDay}
+            onClick={() => { setDeadlineValue(suggestedPrevDay); setDeadlineTouched(true); setDeadlineAuto(false); }}>最初の候補の前日</button>}
+          <button type="button" className="chip" aria-pressed={deadlineValue === in3Days}
+            onClick={() => { setDeadlineValue(in3Days); setDeadlineTouched(true); setDeadlineAuto(false); }}>3日後 23:59</button>
+          <button type="button" className="chip" aria-pressed={deadlineValue === in7Days}
+            onClick={() => { setDeadlineValue(in7Days); setDeadlineTouched(true); setDeadlineAuto(false); }}>1週間後 23:59</button>
+        </div>
+        <DateTimeFields name="deadline" label="回答締切の日時（日本時間）" value={deadlineValue}
+          onChange={next => { setDeadlineValue(next); setDeadlineTouched(true); setDeadlineAuto(false); }} required hideLegend />
+        {deadlineAuto && <p className="field-hint">最初の候補に合わせて自動設定しました。必要に応じて変更できます。</p>}
+      </section>
+
+      <div className="actions">
+        <button type="submit" className="button primary" name="intent" value="save">{poll ? "変更を保存" : "調整を作成"}</button>
+        {!poll && <button type="submit" className="button secondary" name="intent" value="draft">下書きに保存</button>}
+      </div>
     </Form>
   </div>;
 }
 
 export default function Polls({ loaderData, actionData }: Route.ComponentProps) {
-  const { base, poll, editing, snapshot, event, back, accepting } = loaderData;
+  const { base, poll, editing, snapshot, event, today, initialDate, back, accepting } = loaderData;
   const result = actionData as PollAction | undefined;
-  if (editing) return <Editor key={result?.revision ?? poll?.id ?? "new"} base={base} poll={poll} events={snapshot?.events ?? []} event={event} result={result} />;
+  if (editing) return <Editor key={result?.revision ?? poll?.id ?? "new"} base={base} poll={poll} events={snapshot?.events ?? []}
+    event={event} today={today} initialDate={initialDate} result={result} />;
   if (!poll) return <div className="workspace-page stack">
     <PageTitle title="日程調整"><Link className="button primary" to={`${base}/polls/new`}><Plus size={17} aria-hidden="true" />日程調整を作成</Link></PageTitle>
     <section className="panel"><ul className="item-list full-list">

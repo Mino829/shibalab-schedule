@@ -1,48 +1,73 @@
-import { CalendarDays, ChevronLeft, ChevronRight, Clock3 } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
 import { DateTime } from "luxon";
 import { useEffect, useId, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
-import { dateKey, formatDate, localDate, normalizeTimeInput, weekdays, zone } from "../lib/schedule";
+import { dateKey, formatDate, localDate, weekdays, zone } from "../lib/schedule";
 
-type FieldProps = { label: string; name: string; defaultValue?: string; required?: boolean };
+type FieldProps = {
+  label: string;
+  name?: string;
+  defaultValue?: string;
+  value?: string;
+  onChange?: (value: string) => void;
+  required?: boolean;
+};
 
-export function TimeField({ label, name, defaultValue, required }: FieldProps) {
-  return <label className="date-time-field">{label}
-    <span className="clock-field">
-      <Clock3 size={17} aria-hidden="true" />
-      <input name={name} type="text" inputMode="numeric" placeholder="例 0930" maxLength={5}
-        defaultValue={defaultValue} required={required} onBlur={event => {
-          const input = event.currentTarget;
-          const time = normalizeTimeInput(input.value);
-          if (time) input.value = time;
-        }} />
-    </span>
-  </label>;
+export function TimeField({ label, name, defaultValue = "", value, onChange, required }: FieldProps) {
+  const inputId = useId();
+  const [syncedDefault, setSyncedDefault] = useState(defaultValue);
+  const [internal, setInternal] = useState(defaultValue);
+  if (value === undefined && syncedDefault !== defaultValue) {
+    setSyncedDefault(defaultValue);
+    setInternal(defaultValue);
+  }
+  const current = value ?? internal;
+  function update(next: string) {
+    if (value === undefined) setInternal(next);
+    onChange?.(next);
+  }
+  return <div className="date-time-field">
+    <label htmlFor={inputId}>{label}</label>
+    <input id={inputId} className="time-input" name={name} type="time" value={current} required={required}
+      onChange={event => update(event.currentTarget.value)} />
+  </div>;
 }
 
-export function DateTimeFields({ label, name, defaultValue = "", required, hideLegend }: FieldProps & { hideLegend?: boolean }) {
-  const [day, time] = defaultValue.split("T");
+export function DateTimeFields({ label, name, defaultValue = "", value, onChange, required, hideLegend }: FieldProps & { hideLegend?: boolean }) {
+  const source = value ?? defaultValue;
+  const [day = "", time = ""] = source.split("T");
+  const update = (nextDay: string, nextTime: string) => {
+    if (!onChange) return;
+    onChange(nextDay || nextTime ? `${nextDay}T${nextTime}` : "");
+  };
   return <fieldset className="date-time-group">
     <legend className={hideLegend ? "sr-only" : undefined}>{label}</legend>
     <div className="date-time-fields">
-      <DateField name={`${name}_date`} label="日付" defaultValue={day} required={required} />
-      <TimeField name={`${name}_time`} label="時刻" defaultValue={time} required={required} />
+      <DateField name={`${name}_date`} label="日付" defaultValue={value === undefined ? day : undefined}
+        value={value !== undefined ? day : undefined} onChange={nextDay => update(nextDay, time)} required={required} />
+      <TimeField name={`${name}_time`} label="時刻" defaultValue={value === undefined ? time : undefined}
+        value={value !== undefined ? time : undefined} onChange={nextTime => update(day, nextTime)} required={required} />
     </div>
   </fieldset>;
 }
 
-export function DateField({ label, name, defaultValue = "", required }: FieldProps) {
+export function DateField({ label, name, defaultValue = "", value, onChange, required }: FieldProps) {
   const inputId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const activeDay = useRef<HTMLButtonElement>(null);
   const focusDay = useRef(false);
   const [enhanced, setEnhanced] = useState(false);
   const [syncedDefault, setSyncedDefault] = useState(defaultValue);
-  const [value, setValue] = useState(defaultValue);
+  const [internal, setInternal] = useState(defaultValue);
   const [cursor, setCursor] = useState<DateTime | null>(null);
-  if (syncedDefault !== defaultValue) {
+  if (value === undefined && syncedDefault !== defaultValue) {
     setSyncedDefault(defaultValue);
-    setValue(defaultValue);
+    setInternal(defaultValue);
+  }
+  const current = value ?? internal;
+  function update(next: string) {
+    if (value === undefined) setInternal(next);
+    onChange?.(next);
   }
   const today = cursor ? dateKey(DateTime.now().setZone(zone)) : "";
   const month = cursor?.startOf("month");
@@ -57,7 +82,7 @@ export function DateField({ label, name, defaultValue = "", required }: FieldPro
   }, [cursor]);
 
   function openCalendar() {
-    const selected = localDate(value);
+    const selected = localDate(current);
     focusDay.current = true;
     setCursor(selected.isValid ? selected : DateTime.now().setZone(zone).setLocale("ja-JP"));
     dialog.current?.showModal();
@@ -89,9 +114,9 @@ export function DateField({ label, name, defaultValue = "", required }: FieldPro
   return <div className="date-time-field">
     <label htmlFor={inputId}>{label}</label>
     <div className="date-field" data-calendar={enhanced || undefined}>
-      <input id={inputId} name={name} type="date" value={value} required={required} onChange={event => setValue(event.currentTarget.value)} />
+      <input id={inputId} name={name} type="date" value={current} required={required} onChange={event => update(event.currentTarget.value)} />
       <button type="button" className="icon-button date-picker-open" aria-haspopup="dialog"
-        aria-label={value ? `${label}のカレンダーを開く（${formatDate(value)}）` : `${label}のカレンダーを開く`} onClick={openCalendar}>
+        aria-label={current ? `${label}のカレンダーを開く（${formatDate(current)}）` : `${label}のカレンダーを開く`} onClick={openCalendar}>
         <CalendarDays size={17} aria-hidden="true" />
       </button>
     </div>
@@ -112,10 +137,10 @@ export function DateField({ label, name, defaultValue = "", required }: FieldPro
                 const key = dateKey(day);
                 if (day.month !== month.month) return <span role="gridcell" key={key} />;
                 const active = cursor.hasSame(day, "day");
-                return <div role="gridcell" aria-selected={key === value} key={key}>
+                return <div role="gridcell" aria-selected={key === current} key={key}>
                   <button type="button" ref={active ? activeDay : undefined} tabIndex={active ? 0 : -1}
                     aria-label={day.toFormat("yyyy年M月d日 cccc")} aria-current={key === today ? "date" : undefined}
-                    onClick={() => { setValue(key); dialog.current?.close(); }}>{day.day}</button>
+                    onClick={() => { update(key); dialog.current?.close(); }}>{day.day}</button>
                 </div>;
               })}
             </div>)}

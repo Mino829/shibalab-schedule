@@ -1,4 +1,5 @@
 import { Plus } from "lucide-react";
+import { useState } from "react";
 import { data, Link, redirect } from "react-router";
 import type { Route } from "./+types/events";
 import { Feedback, PageTitle, StatusMessage } from "../components/common";
@@ -19,7 +20,10 @@ export async function loader({ context, params, request }: Route.LoaderArgs) {
   const base = `/c/${circle.id}`;
   const query = new URL(request.url).searchParams;
   const edit = params.eventId === "new" || (item?.can_manage === true && query.get("edit") === "1");
-  return { base, events, item, edit, back: query.has("back") ? calendarBack(query.get("back"), base) : `${base}/events` };
+  const requestedDate = query.get("date") ?? "";
+  const initialDate = params.eventId === "new" && /^(?!0000)\d{4}-\d{2}-\d{2}$/.test(requestedDate) && localDate(requestedDate).isValid
+    ? requestedDate : "";
+  return { base, events, item, edit, initialDate, back: query.has("back") ? calendarBack(query.get("back"), base) : `${base}/events` };
 }
 
 export async function action({ context, params }: Route.ActionArgs) {
@@ -43,40 +47,102 @@ export async function action({ context, params }: Route.ActionArgs) {
   } catch (error) { return actionError(error); }
 }
 
-function EventEditor({ item, back, error }: { item?: CalendarEvent; back: string; error?: string }) {
+function EventEditor({ item, initialDate, back, error }: { item?: CalendarEvent; initialDate: string; back: string; error?: string }) {
+  const initialStart = item?.starts_on ?? initialDate;
+  const initialEnd = item ? dateKey(localDate(item.ends_before).minus({ days: 1 })) : initialDate;
+  const [startsOn, setStartsOn] = useState(initialStart);
+  const [endsOn, setEndsOn] = useState(initialEnd);
+  const hasHours = Boolean(item?.opens_at || item?.closes_at || item?.hours || item?.closed_weekdays.length || item?.closed_days);
+  const hasExtra = Boolean(item?.price || item?.reservation || item?.deadline);
+
+  function handleStartChange(next: string) {
+    setStartsOn(prev => {
+      setEndsOn(currentEnd => (!currentEnd || currentEnd === prev || (next && currentEnd < next) ? next : currentEnd));
+      return next;
+    });
+  }
+
   return <div className="workspace-page stack narrow-page">
     <PageTitle title={item ? "イベント編集" : "イベント登録"}><Link to={back} className="button secondary">戻る</Link></PageTitle>
     <Form method="post" className="panel stack form-panel">
       <Feedback message={error} />
-      <label>タイトル<input name="title" required maxLength={120} defaultValue={item?.title} /></label>
-      <div className="form-columns">
-        <label>種類<select name="kind" defaultValue={item?.kind ?? "exhibition"}><option value="exhibition">展示</option><option value="other">その他</option></select></label>
-        <label>会場<input name="venue" maxLength={120} defaultValue={item?.venue} /></label>
+      <div className="stack compact">
+        <label className="field-label">
+          <span className="label-text">タイトル<span className="req-badge" aria-hidden="true">必須</span></span>
+          <input name="title" required maxLength={120} defaultValue={item?.title} placeholder="例 デザイン展 2026" />
+        </label>
+        <fieldset className="segment-field">
+          <legend>種類</legend>
+          <div className="segment-group">
+            <label><input type="radio" name="kind" value="exhibition" defaultChecked={(item?.kind ?? "exhibition") === "exhibition"} /><span>展示</span></label>
+            <label><input type="radio" name="kind" value="other" defaultChecked={item?.kind === "other"} /><span>その他</span></label>
+          </div>
+        </fieldset>
+        <div className="form-columns">
+          <DateField name="starts_on" label="会期の開始" required value={startsOn} onChange={handleStartChange} />
+          <DateField name="ends_on" label="会期の最終日" required value={endsOn} onChange={setEndsOn} />
+        </div>
+        <div className="form-columns">
+          <label className="field-label"><span className="label-text">会場</span>
+            <input name="venue" maxLength={120} defaultValue={item?.venue} placeholder="任意" />
+          </label>
+          <label className="field-label"><span className="label-text">出典 URL</span>
+            <input name="source_url" type="url" inputMode="url" autoCorrect="off" autoCapitalize="none" spellCheck={false}
+              maxLength={2048} defaultValue={item?.source_url} placeholder="https://..." />
+          </label>
+        </div>
       </div>
-      <div className="form-columns">
-        <DateField name="starts_on" label="会期の開始" required defaultValue={item?.starts_on} />
-        <DateField name="ends_on" label="会期の最終日" required defaultValue={item ? dateKey(localDate(item.ends_before).minus({ days: 1 })) : undefined} />
+
+      <details className="disclosure" open={hasHours || Boolean(error) || undefined}>
+        <summary>営業時間・休館日（任意）</summary>
+        <div className="disclosure-body stack compact">
+          <div className="form-columns">
+            <TimeField name="opens_at" label="開場時刻" defaultValue={item?.opens_at?.slice(0, 5)} />
+            <TimeField name="closes_at" label="閉場時刻" defaultValue={item?.closes_at?.slice(0, 5)} />
+          </div>
+          <fieldset className="weekday-chips">
+            <legend>毎週の休館日</legend>
+            <div className="chip-row">
+              {weekdays.map((day, index) => <label key={day} className="weekday-chip">
+                <input type="checkbox" name="closed_weekdays" value={index + 1} defaultChecked={item?.closed_weekdays.includes(index + 1)} />
+                <span>{day}</span>
+              </label>)}
+            </div>
+          </fieldset>
+          <div className="form-columns">
+            <label className="field-label"><span className="label-text">営業時間の補足</span>
+              <input name="hours" maxLength={250} defaultValue={item?.hours} placeholder="例 金曜は20:00まで" />
+            </label>
+            <label className="field-label"><span className="label-text">休館日の補足</span>
+              <input name="closed_days" maxLength={250} defaultValue={item?.closed_days} placeholder="例 祝日の場合は翌日" />
+            </label>
+          </div>
+        </div>
+      </details>
+
+      <details className="disclosure" open={hasExtra || Boolean(error) || undefined}>
+        <summary>料金・予約・締切（任意）</summary>
+        <div className="disclosure-body stack compact">
+          <label className="field-label"><span className="label-text">料金</span>
+            <input name="price" maxLength={100} defaultValue={item?.price} placeholder="例 学生 1,000円" />
+          </label>
+          <label className="field-label"><span className="label-text">予約</span>
+            <textarea name="reservation" rows={2} maxLength={250} defaultValue={item?.reservation} placeholder="例 日時指定チケットが必要" />
+          </label>
+          <DateTimeFields name="deadline" label="締切（日本時間・任意）" defaultValue={item?.deadline ? timeInput(item.deadline) : undefined} />
+        </div>
+      </details>
+
+      <div className="actions">
+        <button className="button primary" type="submit">保存</button>
+        <Link to={back} className="button secondary">キャンセル</Link>
       </div>
-      <div className="form-columns">
-        <TimeField name="opens_at" label="開場時刻" defaultValue={item?.opens_at?.slice(0, 5)} />
-        <TimeField name="closes_at" label="閉場時刻" defaultValue={item?.closes_at?.slice(0, 5)} />
-      </div>
-      <label>営業時間の補足<input name="hours" maxLength={250} defaultValue={item?.hours} /></label>
-      <fieldset className="inline-fieldset"><legend>毎週の休館日</legend>
-        {weekdays.map((day, index) => <label key={day}><input type="checkbox" name="closed_weekdays" value={index + 1} defaultChecked={item?.closed_weekdays.includes(index + 1)} />{day}</label>)}
-      </fieldset>
-      <label>休館日の補足<input name="closed_days" maxLength={250} defaultValue={item?.closed_days} /></label>
-      <DateTimeFields name="deadline" label="締切（日本時間・任意）" defaultValue={item?.deadline ? timeInput(item.deadline) : undefined} />
-      <label>料金<input name="price" maxLength={100} defaultValue={item?.price} /></label>
-      <label>予約<textarea name="reservation" maxLength={250} defaultValue={item?.reservation} /></label>
-      <label>出典 URL<input name="source_url" type="url" inputMode="url" maxLength={2048} defaultValue={item?.source_url} /></label>
-      <div><button className="button primary" type="submit">保存</button></div>
     </Form>
   </div>;
 }
 
-export default function Events({ loaderData: { base, events, item, edit, back }, actionData }: Route.ComponentProps) {
-  if (edit) return <EventEditor key={item?.id ?? "new"} item={item} back={item ? `${base}/events/${item.id}` : back} error={actionData?.error} />;
+export default function Events({ loaderData: { base, events, item, edit, initialDate, back }, actionData }: Route.ComponentProps) {
+  if (edit) return <EventEditor key={item?.id ?? "new"} item={item} initialDate={initialDate} back={item ? `${base}/events/${item.id}` : back} error={actionData?.error} />;
   if (!item) return <div className="workspace-page stack">
     <PageTitle title="イベント"><Link to={`${base}/events/new`} className="button primary"><Plus size={17} aria-hidden="true" />イベント登録</Link></PageTitle>
     <section className="panel"><ul className="item-list full-list">{events.map(event => <li key={event.id}>

@@ -1,5 +1,5 @@
-import { ChevronLeft, ChevronRight, List, Plus } from "lucide-react";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { CalendarRange, ChevronDown, ChevronLeft, ChevronRight, List, ListChecks, Plus } from "lucide-react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Form, Link, useLocation } from "react-router";
 import type { Route } from "./+types/calendar";
 import { PageTitle } from "../components/common";
@@ -92,6 +92,53 @@ function NativeMonth({ selected, today, entries, toDay }: {
   </div>;
 }
 
+function AddMenu({ base, selected }: { base: string; selected: string }) {
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  const summaryRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const close = () => {
+      if (detailsRef.current?.open) detailsRef.current.open = false;
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (detailsRef.current?.open && !detailsRef.current.contains(event.target as Node)) close();
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      if (detailsRef.current?.open && !detailsRef.current.contains(event.target as Node)) close();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && detailsRef.current?.open) {
+        event.preventDefault();
+        close();
+        summaryRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("focusin", onFocusIn);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("focusin", onFocusIn);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
+  const dateParam = `?${new URLSearchParams({ date: selected })}`;
+  return <details ref={detailsRef} className="add-menu">
+    <summary ref={summaryRef} className="button primary">
+      <Plus size={17} aria-hidden="true" />追加<ChevronDown size={15} aria-hidden="true" className="add-menu-caret" />
+    </summary>
+    <nav className="add-menu-panel" aria-label="追加する項目">
+      <Link to={`${base}/polls/new${dateParam}`} onClick={() => { if (detailsRef.current) detailsRef.current.open = false; }}>
+        <ListChecks size={18} aria-hidden="true" />
+        <span><strong>日程調整を作成</strong><small>候補日を出して回答を集める</small></span>
+      </Link>
+      <Link to={`${base}/events/new${dateParam}`} onClick={() => { if (detailsRef.current) detailsRef.current.open = false; }}>
+        <CalendarRange size={18} aria-hidden="true" />
+        <span><strong>イベントを登録</strong><small>展示や会期をカレンダーに載せる</small></span>
+      </Link>
+    </nav>
+  </details>;
+}
+
 export default function Calendar({ loaderData }: Route.ComponentProps) {
   const { snapshot, circleId, selected, today, filters, view } = loaderData;
   const [large, setLarge] = useState(false);
@@ -130,8 +177,7 @@ export default function Calendar({ loaderData }: Route.ComponentProps) {
   const native = <NativeMonth selected={selected} today={today} entries={entries} toDay={to} />;
   return <div className="stack workspace-page">
     <PageTitle title="カレンダー">
-      <Link className="button secondary" to={`${base}/events/new`}><Plus size={17} aria-hidden="true" />イベント登録</Link>
-      <Link className="button primary" to={`${base}/polls/new`}><Plus size={17} aria-hidden="true" />日程調整を作成</Link>
+      <AddMenu base={base} selected={selected} />
     </PageTitle>
     <div className="calendar-toolbar">
       <div className="actions">
