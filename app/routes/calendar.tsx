@@ -1,0 +1,180 @@
+import { ChevronLeft, ChevronRight, List, Plus } from "lucide-react";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { Form, Link, useLocation } from "react-router";
+import type { Route } from "./+types/calendar";
+import { PageTitle } from "../components/common";
+import { membership } from "../lib/access.server";
+import { calendarWindow } from "../lib/calendar.server";
+import { dateKey, formatDate, formatTime, instant, localDate, weekdays, zone } from "../lib/schedule";
+import type { Activity, CalendarEvent, Poll } from "../lib/schedule";
+import { DateTime } from "luxon";
+
+const MonthCalendar = lazy(() => import("../components/month-calendar"));
+const desktopCalendarQuery = "(min-width: 1060px)";
+const legend = { activity: "確定予定", event: "イベント・会期", candidate: "調整候補", deadline: "締切" } as const;
+type CalendarType = keyof typeof legend;
+export type MonthEntry = { id: string; title: string; start: string; end?: string; type: CalendarType; allDay: boolean; href: string };
+const categories = Object.keys(legend) as CalendarType[];
+type CalendarSnapshot = {
+  events: Pick<CalendarEvent, "id" | "title" | "starts_on" | "ends_before" | "deadline">[];
+  polls: Pick<Poll, "id" | "title" | "state" | "deadline" | "slots">[];
+  activities: Pick<Activity, "id" | "title" | "starts_at" | "ends_at" | "cancelled_at">[];
+};
+
+export async function loader({ context, params, request }: Route.LoaderArgs) {
+  const { state, circle, actor } = await membership(context, params.circleId);
+  const query = new URL(request.url).searchParams;
+  const today = dateKey(DateTime.now().setZone(zone));
+  const requested = query.get("date") ?? "";
+  const selected = /^(?!0000)\d{4}-\d{2}-\d{2}$/.test(requested) && localDate(requested).isValid ? requested : today;
+  const month = localDate(selected).startOf("month");
+  const snapshot = await calendarWindow(state.env.DB, actor, circle.id, dateKey(month), dateKey(month.plus({ months: 1 })));
+  const filters = query.has("filter") ? categories.filter(kind => query.getAll("kind").includes(kind)) : categories;
+  return { snapshot, circleId: circle.id, selected, today, filters, view: query.get("view") === "list" ? "list" : "month" } as const;
+}
+
+function calendarItems(data: CalendarSnapshot, base: string): MonthEntry[] {
+  const events: MonthEntry[] = data.events.flatMap(event => [
+    { id: event.id, title: event.title, start: event.starts_on, end: event.ends_before, type: "event", allDay: true, href: `${base}/events/${event.id}` },
+    ...(event.deadline ? [{ id: `${event.id}-deadline`, title: event.title, start: event.deadline,
+      type: "deadline" as const, allDay: false, href: `${base}/events/${event.id}` }] : []),
+  ]);
+  const polls: MonthEntry[] = data.polls.filter(poll => poll.state === "open").flatMap(poll => [
+    { id: `${poll.id}-deadline`, title: poll.title, start: poll.deadline, type: "deadline", allDay: false, href: `${base}/polls/${poll.id}` },
+    ...poll.slots.map(slot => ({ id: slot.id, title: poll.title, start: slot.starts_at, end: slot.ends_at,
+      type: "candidate" as const, allDay: false, href: `${base}/polls/${poll.id}` })),
+  ]);
+  const activities: MonthEntry[] = data.activities.filter(activity => !activity.cancelled_at).map(activity => ({
+    id: activity.id, title: activity.title, start: activity.starts_at, end: activity.ends_at,
+    type: "activity", allDay: false, href: `${base}/activities/${activity.id}`,
+  }));
+  return [...events, ...polls, ...activities];
+}
+
+function occursOn(entry: MonthEntry, day: string) {
+  if (entry.allDay) return entry.start <= day && (!entry.end || entry.end > day);
+  const start = localDate(day);
+  const end = start.plus({ days: 1 });
+  const timestamp = instant(entry.start);
+  return timestamp < end && (entry.end ? instant(entry.end) > start : timestamp >= start);
+}
+
+function entryStartMillis(entry: MonthEntry) {
+  const time = entry.allDay ? localDate(entry.start) : instant(entry.start);
+  return time.isValid ? time.toMillis() : Number.MAX_SAFE_INTEGER;
+}
+
+function compareEntries(a: MonthEntry, b: MonthEntry) {
+  const diff = entryStartMillis(a) - entryStartMillis(b);
+  if (diff !== 0) return diff;
+  if (a.allDay !== b.allDay) return a.allDay ? -1 : 1;
+  return a.title.localeCompare(b.title, "ja") || a.id.localeCompare(b.id);
+}
+
+function NativeMonth({ selected, today, entries, toDay }: {
+  selected: string; today: string; entries: MonthEntry[]; toDay: (day: string) => string;
+}) {
+  const month = localDate(selected).startOf("month");
+  const days = Array.from({ length: month.daysInMonth ?? 0 }, (_, i) => month.plus({ days: i }));
+  return <div className="native-month">
+    <div className="month-weekdays" aria-hidden="true">{weekdays.map(day => <span key={day}>{day}</span>)}</div>
+    <div className="month-grid">
+      {Array.from({ length: month.weekday - 1 }, (_, i) => <span key={`blank-${i}`} />)}
+      {days.map(day => {
+        const key = dateKey(day);
+        const labels = categories.filter(type => entries.some(entry => entry.type === type && occursOn(entry, key)));
+        return <Link key={key} to={toDay(key)} aria-current={key === selected ? "date" : undefined}
+          className={key === today ? "today" : undefined} aria-label={`${formatDate(key)}${labels.length ? `・${labels.map(label => legend[label]).join("・")}` : ""}`}>
+          <span>{day.day}</span><span className="day-dots" aria-hidden="true">{labels.map(label => <i key={label} className={`cal-${label}`} />)}</span>
+        </Link>;
+      })}
+    </div>
+  </div>;
+}
+
+export default function Calendar({ loaderData }: Route.ComponentProps) {
+  const { snapshot, circleId, selected, today, filters, view } = loaderData;
+  const [large, setLarge] = useState(false);
+  const { pathname, search } = useLocation();
+  const locationKey = `${pathname}${search}`;
+  const [syncedLocation, setSyncedLocation] = useState(locationKey);
+  const [selectedKinds, setSelectedKinds] = useState<CalendarType[]>(filters);
+  if (syncedLocation !== locationKey) {
+    setSyncedLocation(locationKey);
+    setSelectedKinds(filters);
+  }
+  useEffect(() => {
+    const media = matchMedia(desktopCalendarQuery);
+    const update = () => setLarge(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  const base = `/c/${circleId}`;
+  const day = localDate(selected);
+  const entries = calendarItems(snapshot, base).filter(item => filters.includes(item.type));
+  const to = (date: string, nextView: string = view) => {
+    const query = new URLSearchParams({ date, view: nextView, filter: "1" });
+    for (const category of filters) query.append("kind", category);
+    return `${base}?${query}`;
+  };
+  const monthTitle = day.toFormat("yyyy年M月");
+  const selectedEvents = entries.filter(item => occursOn(item, selected)).sort(compareEntries);
+  const listEvents = entries.filter(item => {
+    const month = day.startOf("month");
+    const startDate = item.allDay ? item.start : dateKey(instant(item.start));
+    return (startDate >= dateKey(month) && startDate < dateKey(month.plus({ months: 1 }))) || occursOn(item, dateKey(month));
+  }).sort(compareEntries);
+  const shown = view === "list" ? listEvents : selectedEvents;
+  const back = pathname + search;
+  const native = <NativeMonth selected={selected} today={today} entries={entries} toDay={to} />;
+  return <div className="stack workspace-page">
+    <PageTitle title="カレンダー">
+      <Link className="button secondary" to={`${base}/events/new`}><Plus size={17} aria-hidden="true" />イベント登録</Link>
+      <Link className="button primary" to={`${base}/polls/new`}><Plus size={17} aria-hidden="true" />日程調整を作成</Link>
+    </PageTitle>
+    <div className="calendar-toolbar">
+      <div className="actions">
+        <Link className="icon-button" to={to(dateKey(day.minus({ months: 1 })))} aria-label="前の月"><ChevronLeft size={19} /></Link>
+        <h2>{monthTitle}</h2>
+        <Link className="icon-button" to={to(dateKey(day.plus({ months: 1 })))} aria-label="次の月"><ChevronRight size={19} /></Link>
+      </div>
+      <nav className="view-toggle" aria-label="表示形式">
+        <Link to={to(selected, "month")} aria-current={view === "month" ? "true" : undefined}>月表示</Link>
+        <Link to={to(selected, "list")} aria-current={view === "list" ? "true" : undefined}><List size={17} aria-hidden="true" />一覧</Link>
+      </nav>
+    </div>
+    <Form method="get" className="calendar-filter">
+      <input type="hidden" name="date" value={selected} /><input type="hidden" name="view" value={view} /><input type="hidden" name="filter" value="1" />
+      <fieldset><legend className="sr-only">表示する予定</legend>
+        {categories.map(type => <label key={type}>
+          <input type="checkbox" name="kind" value={type} checked={selectedKinds.includes(type)}
+            onChange={event => {
+              const { checked } = event.currentTarget;
+              setSelectedKinds(current => checked ? categories.filter(item => item === type || current.includes(item))
+                : current.filter(item => item !== type));
+            }} />
+          <span className={`legend-dot cal-${type}`} aria-hidden="true" />{legend[type]}
+        </label>)}
+      </fieldset><button className="button secondary" type="submit">適用</button>
+    </Form>
+    <div className={view === "list" ? "calendar-layout list-only" : "calendar-layout"}>
+      {view === "month" && <section className="panel calendar-panel" aria-label={`${monthTitle}のカレンダー`}>
+        {large ? <Suspense fallback={native}><MonthCalendar date={selected} entries={entries} toDay={to} back={back} /></Suspense> : native}
+      </section>}
+      <section className="panel day-panel">
+        <div className="section-heading"><h2>{view === "list" ? `${monthTitle}の予定` : formatDate(selected)}</h2><span className="muted">{shown.length}件</span></div>
+        {shown.length ? <ul className="item-list">
+          {shown.map(item => <li key={item.id}>
+            <Link to={`${item.href}?${new URLSearchParams({ back })}`}>
+              <span className={`tag cal-${item.type}`}>{legend[item.type]}</span>
+              <strong>{item.title}</strong>
+              <span className="muted">{item.allDay ? view === "list" ? formatDate(item.start) : "終日" :
+                `${view === "list" ? `${formatDate(dateKey(instant(item.start)))} ` : ""}${formatTime(item.start)}`}</span>
+            </Link>
+          </li>)}
+        </ul> : <p className="empty">予定はありません。</p>}
+      </section>
+    </div>
+  </div>;
+}

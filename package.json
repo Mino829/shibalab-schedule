@@ -1,0 +1,54 @@
+{
+  "name": "shibalab-schedule",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.9",
+  "engines": {
+    "node": ">=22.22.0"
+  },
+  "scripts": {
+    "dev": "react-router dev --host 127.0.0.1",
+    "build": "react-router build",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "typegen": "wrangler types --env-file .dev.vars.example && react-router typegen",
+    "typecheck": "pnpm typegen && tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "pnpm build && playwright test",
+    "release:check": "node scripts/check-release.mjs"
+  },
+  "dependencies": {
+    "@fullcalendar/core": "6.1.22",
+    "@fullcalendar/daygrid": "6.1.22",
+    "@fullcalendar/luxon3": "6.1.22",
+    "@fullcalendar/react": "6.1.22",
+    "cookie": "1.1.1",
+    "jose": "6.2.19",
+    "lucide-react": "1.85.0",
+    "luxon": "3.7.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-router": "8.5.3",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "1.70.2",
+    "@playwright/test": "1.65.1",
+    "@react-router/dev": "8.5.3",
+    "@types/luxon": "^3.7.1",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "miniflare": "5.20261129.0-beta",
+    "typescript": "^5.9.3",
+    "vite": "8.4.0",
+    "vitest": "5.1.2",
+    "wrangler": "4.170.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "sharp",
+      "workerd"
+    ]
+  }
+}

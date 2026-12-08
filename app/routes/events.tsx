@@ -1,0 +1,114 @@
+import { Plus } from "lucide-react";
+import { data, Link, redirect } from "react-router";
+import type { Route } from "./+types/events";
+import { Feedback, PageTitle, StatusMessage } from "../components/common";
+import { DateField, DateTimeFields, TimeField } from "../components/date-time";
+import { Form } from "../components/form";
+import { membership } from "../lib/access.server";
+import { eventInterest, listEvents, saveEvent } from "../lib/events.server";
+import { calendarBack, dateTimeFormValue, eventInput, ids } from "../lib/forms";
+import { actionError, readForm } from "../lib/request.server";
+import { dateKey, eventWindowText, formatInstant, localDate, normalizeTimeInput, timeInput, weekdays } from "../lib/schedule";
+import type { CalendarEvent } from "../lib/schedule";
+
+export async function loader({ context, params, request }: Route.LoaderArgs) {
+  const { state, circle, actor } = await membership(context, params.circleId);
+  const events = params.eventId === "new" ? [] : await listEvents(state.env.DB, actor, circle.id, params.eventId);
+  const item = events.find(event => event.id === params.eventId);
+  if (params.eventId && params.eventId !== "new" && !item) throw new Response(null, { status: 404 });
+  const base = `/c/${circle.id}`;
+  const query = new URL(request.url).searchParams;
+  const edit = params.eventId === "new" || (item?.can_manage === true && query.get("edit") === "1");
+  return { base, events, item, edit, back: query.has("back") ? calendarBack(query.get("back"), base) : `${base}/events` };
+}
+
+export async function action({ context, params }: Route.ActionArgs) {
+  const { state, circle, actor } = await membership(context, params.circleId);
+  const form = await readForm(state);
+  try {
+    const eventId = params.eventId === "new" ? null : ids.parse(params.eventId);
+    if (form.get("intent") === "interest" && eventId) {
+      const interested = form.get("interested") === "1";
+      await eventInterest(state.env.DB, actor, circle.id, eventId, interested);
+      return data({ saved: interested ? "興味ありに追加しました。" : "興味ありを解除しました。", error: undefined });
+    }
+    const entered = Object.fromEntries(form);
+    const values = eventInput.safeParse({ ...entered, deadline: dateTimeFormValue(entered, "deadline"),
+      opens_at: normalizeTimeInput(entered.opens_at ?? "") ?? entered.opens_at,
+      closes_at: normalizeTimeInput(entered.closes_at ?? "") ?? entered.closes_at,
+      closed_weekdays: form.getAll("closed_weekdays") });
+    if (!values.success) return data({ error: "入力内容を確認してください。会期、営業時間、出典 URL は指定の形式で入力してください。" }, { status: 400 });
+    const id = await saveEvent(state.env.DB, actor, circle.id, eventId, values.data);
+    return redirect(`/c/${circle.id}/events/${id}`, { status: 303 });
+  } catch (error) { return actionError(error); }
+}
+
+function EventEditor({ item, back, error }: { item?: CalendarEvent; back: string; error?: string }) {
+  return <div className="workspace-page stack narrow-page">
+    <PageTitle title={item ? "イベント編集" : "イベント登録"}><Link to={back} className="button secondary">戻る</Link></PageTitle>
+    <Form method="post" className="panel stack form-panel">
+      <Feedback message={error} />
+      <label>タイトル<input name="title" required maxLength={120} defaultValue={item?.title} /></label>
+      <div className="form-columns">
+        <label>種類<select name="kind" defaultValue={item?.kind ?? "exhibition"}><option value="exhibition">展示</option><option value="other">その他</option></select></label>
+        <label>会場<input name="venue" maxLength={120} defaultValue={item?.venue} /></label>
+      </div>
+      <div className="form-columns">
+        <DateField name="starts_on" label="会期の開始" required defaultValue={item?.starts_on} />
+        <DateField name="ends_on" label="会期の最終日" required defaultValue={item ? dateKey(localDate(item.ends_before).minus({ days: 1 })) : undefined} />
+      </div>
+      <div className="form-columns">
+        <TimeField name="opens_at" label="開場時刻" defaultValue={item?.opens_at?.slice(0, 5)} />
+        <TimeField name="closes_at" label="閉場時刻" defaultValue={item?.closes_at?.slice(0, 5)} />
+      </div>
+      <label>営業時間の補足<input name="hours" maxLength={250} defaultValue={item?.hours} /></label>
+      <fieldset className="inline-fieldset"><legend>毎週の休館日</legend>
+        {weekdays.map((day, index) => <label key={day}><input type="checkbox" name="closed_weekdays" value={index + 1} defaultChecked={item?.closed_weekdays.includes(index + 1)} />{day}</label>)}
+      </fieldset>
+      <label>休館日の補足<input name="closed_days" maxLength={250} defaultValue={item?.closed_days} /></label>
+      <DateTimeFields name="deadline" label="締切（日本時間・任意）" defaultValue={item?.deadline ? timeInput(item.deadline) : undefined} />
+      <label>料金<input name="price" maxLength={100} defaultValue={item?.price} /></label>
+      <label>予約<textarea name="reservation" maxLength={250} defaultValue={item?.reservation} /></label>
+      <label>出典 URL<input name="source_url" type="url" inputMode="url" maxLength={2048} defaultValue={item?.source_url} /></label>
+      <div><button className="button primary" type="submit">保存</button></div>
+    </Form>
+  </div>;
+}
+
+export default function Events({ loaderData: { base, events, item, edit, back }, actionData }: Route.ComponentProps) {
+  if (edit) return <EventEditor key={item?.id ?? "new"} item={item} back={item ? `${base}/events/${item.id}` : back} error={actionData?.error} />;
+  if (!item) return <div className="workspace-page stack">
+    <PageTitle title="イベント"><Link to={`${base}/events/new`} className="button primary"><Plus size={17} aria-hidden="true" />イベント登録</Link></PageTitle>
+    <section className="panel"><ul className="item-list full-list">{events.map(event => <li key={event.id}>
+      <Link to={`${base}/events/${event.id}`}>
+        <span className="tag cal-event">{event.kind === "exhibition" ? "展示" : "イベント"}</span>
+        <strong>{event.title}</strong><span className="muted">{eventWindowText(event)}{event.venue && ` · ${event.venue}`}
+          {!!event.interest_count && ` · 興味あり ${event.interest_count}人`}</span>
+      </Link>
+    </li>)}</ul>{!events.length && <p className="empty">イベントはありません。</p>}</section>
+  </div>;
+  const details = [
+    ["会期", eventWindowText(item)], ["会場", item.venue], ["料金", item.price],
+    ["営業時間", [item.opens_at && item.closes_at ? `${item.opens_at.slice(0, 5)}〜${item.closes_at.slice(0, 5)}` : "", item.hours].filter(Boolean).join(" · ")],
+    ["休館日", [item.closed_weekdays.map(number => weekdays[number - 1]).join("・"), item.closed_days].filter(Boolean).join(" · ")],
+    ["予約", item.reservation], ["締切", item.deadline && formatInstant(item.deadline)],
+    ["興味あり", `${item.interest_count ?? 0}人`],
+  ];
+  return <div className="workspace-page stack narrow-page">
+    <PageTitle title={item.title}><Link className="button secondary" to={back}>戻る</Link>
+      {item.can_manage && <Link className="button secondary" to="?edit=1">編集</Link>}</PageTitle>
+    <section className="panel stack form-panel">
+      <dl className="detail-list">{details.filter(([, value]) => value).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+        {item.source_url && <div><dt>出典</dt><dd><a href={item.source_url} target="_blank" rel="noreferrer">公式情報を開く</a></dd></div>}
+      </dl>
+      <Feedback message={actionData?.error} />
+      <StatusMessage message={actionData && "saved" in actionData ? actionData.saved : undefined} />
+      <div className="actions">
+        <Form method="post"><input type="hidden" name="intent" value="interest" /><input type="hidden" name="interested" value={item.interested ? "0" : "1"} />
+          <button className="button secondary" aria-pressed={item.interested} type="submit">興味あり</button>
+        </Form>
+        <Link className="button primary" to={`${base}/polls/new?event=${item.id}`}>訪問の日程を調整</Link>
+      </div>
+    </section>
+  </div>;
+}

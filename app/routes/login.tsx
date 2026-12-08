@@ -1,0 +1,33 @@
+import { redirect, redirectDocument } from "react-router";
+import type { Route } from "./+types/login";
+import { Feedback, PublicPage } from "../components/common";
+import { Form } from "../components/form";
+import { verifiedUser } from "../lib/access.server";
+import { googleConfigured, googleStart, safeNext } from "../lib/google.server";
+import { readForm, requestContext } from "../lib/request.server";
+
+export async function loader({ context, request }: Route.LoaderArgs) {
+  const state = context.get(requestContext);
+  const params = new URL(request.url).searchParams;
+  const next = safeNext(params.get("next"));
+  if (await verifiedUser(state)) throw redirect(next);
+  return { ready: googleConfigured(state), next, failed: params.has("failed") };
+}
+
+export async function action({ context }: Route.ActionArgs) {
+  const state = context.get(requestContext);
+  const form = await readForm(state);
+  return redirectDocument(await googleStart(state, safeNext(form.get("next"))));
+}
+
+export default function Login({ loaderData }: Route.ComponentProps) {
+  return <PublicPage><section className="public-card login-card">
+    <h1>ログイン</h1>
+    {!loaderData.ready && <p className="feedback">大学 Google の接続設定が必要です。</p>}
+    <Feedback message={loaderData.failed ? "大学 Google アカウントの認証を完了できませんでした。" : undefined} />
+    <Form method="post" reloadDocument>
+      <input type="hidden" name="next" value={loaderData.next} />
+      <button type="submit" className="button primary" disabled={!loaderData.ready}>Google でログイン</button>
+    </Form>
+  </section></PublicPage>;
+}

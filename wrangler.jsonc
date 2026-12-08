@@ -1,0 +1,62 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "shibalab-schedule",
+  "main": "./workers/app.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "upload_source_maps": true,
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": { "APP_ENV": "development" },
+  "d1_databases": [{ "binding": "DB", "database_name": "shibalab-schedule-local", "database_id": "00000000-0000-4000-8000-000000000001", "migrations_dir": "db/migrations" }],
+  "observability": {
+    "enabled": true,
+    "logs": { "invocation_logs": false },
+    "traces": { "enabled": false }
+  },
+  "ratelimits": [
+    { "name": "GUEST_READ_LIMIT", "namespace_id": "1001", "simple": { "limit": 120, "period": 60 } },
+    { "name": "GUEST_WRITE_LIMIT", "namespace_id": "1002", "simple": { "limit": 24, "period": 60 } },
+    { "name": "GUEST_POLL_WRITE_LIMIT", "namespace_id": "1003", "simple": { "limit": 120, "period": 60 } }
+  ],
+  "env": {
+    "staging": {
+      "name": "shibalab-schedule-staging",
+      "workers_dev": true,
+      "preview_urls": false,
+      "vars": {
+        "APP_ENV": "staging",
+        "APP_ORIGIN": "https://shibalab-schedule-staging.sk42.workers.dev",
+        "ALLOWED_GOOGLE_HOSTED_DOMAINS": "shibaura-it.ac.jp"
+      },
+      "d1_databases": [{ "binding": "DB", "database_name": "shibalab-schedule-staging", "database_id": "435e43a4-8433-4c1e-b8d9-1c1362c92287", "migrations_dir": "db/migrations" }],
+      "triggers": { "crons": ["17 * * * *"] },
+      "secrets": { "required": [
+        "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET",
+        "TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY"
+      ] },
+      "ratelimits": [
+        { "name": "GUEST_READ_LIMIT", "namespace_id": "8456201", "simple": { "limit": 120, "period": 60 } },
+        { "name": "GUEST_WRITE_LIMIT", "namespace_id": "8456202", "simple": { "limit": 24, "period": 60 } },
+        { "name": "GUEST_POLL_WRITE_LIMIT", "namespace_id": "8456203", "simple": { "limit": 120, "period": 60 } }
+      ]
+    },
+    "production": {
+      "name": "shibalab-schedule",
+      "workers_dev": false,
+      "preview_urls": false,
+      "vars": { "APP_ENV": "production" },
+      "d1_databases": [{ "binding": "DB", "database_name": "shibalab-schedule-production", "migrations_dir": "db/migrations" }],
+      "triggers": { "crons": ["17 * * * *"] },
+      "secrets": { "required": [
+        "APP_ORIGIN", "ALLOWED_GOOGLE_HOSTED_DOMAINS", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET",
+        "TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY"
+      ] },
+      "ratelimits": [
+        { "name": "GUEST_READ_LIMIT", "namespace_id": "8456301", "simple": { "limit": 120, "period": 60 } },
+        { "name": "GUEST_WRITE_LIMIT", "namespace_id": "8456302", "simple": { "limit": 24, "period": 60 } },
+        { "name": "GUEST_POLL_WRITE_LIMIT", "namespace_id": "8456303", "simple": { "limit": 120, "period": 60 } }
+      ]
+    }
+  }
+}

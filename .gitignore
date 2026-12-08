@@ -1,0 +1,15 @@
+node_modules/
+build/
+.react-router/
+.wrangler/
+worker-configuration.d.ts
+.dev.vars*
+!.dev.vars.example
+.env*
+!.env.example
+playwright-report/
+test-results/
+output/
+tmp/
+docs/archive/supabase/.temp/
+docs/archive/supabase/.branches/
