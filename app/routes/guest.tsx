@@ -7,7 +7,7 @@ import { Feedback, PublicPage } from "../components/common";
 import { Form } from "../components/form";
 import { Turnstile } from "../components/turnstile";
 import { VotingFields } from "../components/voting";
-import { formatInstant, readVotes } from "../lib/schedule";
+import { formatInstant, formatSlot, readVotes } from "../lib/schedule";
 import type { Votes } from "../lib/schedule";
 import { guestPoll } from "../lib/poll-read.server";
 import { formError, randomToken, readForm, requestContext, tokenHash, validToken } from "../lib/request.server";
@@ -111,7 +111,9 @@ export function meta({ loaderData }: Route.MetaArgs) {
     ];
   }
   const title = `${poll.title} の日程調整`;
-  const description = `候補 ${poll.slots.length}件 · 回答締切 ${formatInstant(poll.deadline)}（日本時間）· 登録不要で回答できます`;
+  const firstSlot = poll.slots[0] ? formatSlot(poll.slots[0]) : "";
+  const slotSummary = poll.slots.length > 1 ? `${firstSlot} ほか${poll.slots.length - 1}件` : firstSlot || `候補 ${poll.slots.length}件`;
+  const description = `${slotSummary} · 締切 ${formatInstant(poll.deadline)}`;
   return [
     { title: `${title} | ShibaLab Schedule` },
     { property: "og:type", content: "website" },

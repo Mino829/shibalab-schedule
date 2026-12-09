@@ -71,6 +71,7 @@ test("chooses a candidate date with the keyboard before setting a deadline", asy
   await page.locator(".add-menu > summary").click();
   await page.getByRole("link", { name: /日程調整を作成/ }).click();
   await page.getByLabel("タイトル").fill("キーボードで選ぶ日程");
+  await page.getByText("詳細設定（メモ・関連イベント・一括作成）", { exact: true }).click();
   await page.getByRole("button", { name: "手動で1件追加" }).click();
 
   const row = page.getByRole("group", { name: "候補 1", exact: true });
@@ -207,8 +208,8 @@ test("approves an invited member and takes a 30-candidate guest poll through ICS
     await guestPage.goto(guestURL);
     expect(await guestPage.locator('meta[property="og:title"]').getAttribute("content")).toBe("学内展示 の日程調整");
     const ogDesc = await guestPage.locator('meta[property="og:description"]').getAttribute("content");
-    expect(ogDesc).toContain("候補 30件");
-    expect(ogDesc).toContain("回答締切");
+    expect(ogDesc).toContain("ほか29件");
+    expect(ogDesc).toContain("締切");
     expect(await guestPage.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
     await expect(guestPage.locator("fieldset")).toHaveCount(30);
     await expect(guestPage.locator("h2 > time")).toHaveCount(2);
@@ -476,7 +477,7 @@ test("uses the unified add menu, minimal event form, and calendar multi-pick pol
   await page.getByLabel("タイトル").fill("複数日タップの調整");
   const day1Label = day1.setLocale("ja-JP").toFormat("M月d日 (ccc)");
   const day2Label = day2.setLocale("ja-JP").toFormat("M月d日 (ccc)");
-  await page.getByRole("button", { name: "午後 13:00-16:00" }).click();
+  await page.getByRole("button", { name: "午後", exact: true }).click();
   const day1Btn = page.getByRole("button", { name: new RegExp(`^${day1Label.replace(/[()]/g, "\\$&")}`) });
   await day1Btn.click();
   await expect(day1Btn).toHaveAttribute("aria-pressed", "true");
@@ -511,6 +512,7 @@ test("uses the unified add menu, minimal event form, and calendar multi-pick pol
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 
   await page.goto(`/c/${circle}/polls/new?date=${iso1}`);
+  await page.getByText("詳細設定（メモ・関連イベント・一括作成）", { exact: true }).click();
   await page.getByRole("button", { name: "手動で1件追加" }).click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   const overflow = await page.evaluate(() => {

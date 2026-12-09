@@ -17,10 +17,10 @@ export type CandidateRow = {
 
 type TimePreset = { label: string; start: string; end: string };
 const baseTimePresets: TimePreset[] = [
-  { label: "午前 10:00-12:00", start: "10:00", end: "12:00" },
-  { label: "午後 13:00-16:00", start: "13:00", end: "16:00" },
-  { label: "夕方 18:00-21:00", start: "18:00", end: "21:00" },
-  { label: "終日 10:00-18:00", start: "10:00", end: "18:00" },
+  { label: "午前", start: "10:00", end: "12:00" },
+  { label: "午後", start: "13:00", end: "16:00" },
+  { label: "夕方", start: "18:00", end: "21:00" },
+  { label: "終日", start: "10:00", end: "18:00" },
 ];
 const durationPresets = [
   { label: "30分", value: 30 },
@@ -33,7 +33,7 @@ function eventHoursPresets(event?: CalendarEvent): TimePreset[] {
   const opens = event?.opens_at?.slice(0, 5);
   const closes = event?.closes_at?.slice(0, 5);
   if (!opens || !closes) return baseTimePresets;
-  const presets: TimePreset[] = [{ label: `営業時間 ${opens}-${closes}`, start: opens, end: closes }];
+  const presets: TimePreset[] = [{ label: "営業時間", start: opens, end: closes }];
   for (const preset of baseTimePresets) {
     if (preset.start >= opens && preset.end <= closes && !(preset.start === opens && preset.end === closes)) {
       presets.push(preset);
@@ -100,20 +100,22 @@ export function SlotCalendarPicker({
 
   return <div className="slot-picker stack compact">
     <div className="stack compact">
-      <div className="chip-row" role="group" aria-label="時間帯プリセット">
+      <div className="section-heading">
+        <span className="subheading">時間帯</span>
+        <span className="time-readout">{pickStart}〜{pickEnd}</span>
+      </div>
+      <div className="time-preset-bar" role="group" aria-label="時間帯プリセット">
         {presets.map(preset => {
           const active = !customTimeOpen && pickStart === preset.start && pickEnd === preset.end;
           return <button key={preset.label} type="button" className="chip" aria-pressed={active}
             onClick={() => { setPickStart(preset.start); setPickEnd(preset.end); setCustomTimeOpen(false); }}>
-            {active && <Check size={14} aria-hidden="true" />}
             <span>{preset.label}</span>
           </button>;
         })}
         <button type="button" className="chip" aria-pressed={customTimeOpen || !matchingPreset}
           onClick={() => setCustomTimeOpen(open => !open)}>
-          {(customTimeOpen || !matchingPreset) && <Check size={14} aria-hidden="true" />}
           <SlidersHorizontal size={13} aria-hidden="true" />
-          <span>カスタム</span>
+          <span>時間指定</span>
         </button>
       </div>
       {(customTimeOpen || !matchingPreset) && <div className="form-columns">
@@ -153,9 +155,6 @@ export function SlotCalendarPicker({
             {daySlots.length > 0 && <span className="pick-day-badge" aria-hidden="true">{daySlots.length > 1 ? daySlots.length : "·"}</span>}
           </button>;
         })}
-      </div>
-      <div className="multi-date-footer">
-        <span className="muted">日付をタップで即追加・解除（{pickStart}〜{pickEnd}）</span>
       </div>
     </div>
   </div>;

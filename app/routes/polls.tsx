@@ -253,13 +253,15 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
     rows.filter(row => !isRowComplete(row)).map(row => row.key));
   const nextKey = useRef(rows.length);
 
+  const in3Days = `${dateKey(localDate(today).plus({ days: 3 }))}T23:59`;
+  const in7Days = `${dateKey(localDate(today).plus({ days: 7 }))}T23:59`;
   const initialDeadline = result?.values?.deadline_date !== undefined
     ? `${get("deadline_date")}T${get("deadline_time")}`
-    : get("deadline", poll ? timeInput(poll.deadline) : "");
+    : get("deadline", poll ? timeInput(poll.deadline) : in3Days);
   const [deadlineValue, setDeadlineValue] = useState(initialDeadline);
-  const [deadlineAuto, setDeadlineAuto] = useState(false);
-  const [deadlineTouched, setDeadlineTouched] = useState(Boolean(initialDeadline || poll));
-  const [deadlineOpen, setDeadlineOpen] = useState(() => Boolean(!initialDeadline || result?.error));
+  const [deadlineAuto, setDeadlineAuto] = useState(!poll && !result?.values?.deadline_date);
+  const [deadlineTouched, setDeadlineTouched] = useState(Boolean(result?.values?.deadline_date || poll));
+  const [deadlineOpen, setDeadlineOpen] = useState(() => Boolean(result?.error));
 
   const [statusMessage, setStatusMessage] = useState(() =>
     result?.generating && result.rows?.length ? `${result.rows.length}件の候補を作成しました。` : "");
@@ -278,12 +280,11 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
   const description = get("description", poll?.description);
 
   function maybeAutoFillDeadline(nextRows: CandidateRow[]) {
-    if (deadlineTouched || deadlineValue) return;
+    if (deadlineTouched) return;
     const suggested = suggestDeadlineForRows(nextRows);
     if (suggested) {
       setDeadlineValue(suggested);
       setDeadlineAuto(true);
-      setDeadlineOpen(false);
     }
   }
 
@@ -393,8 +394,6 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
   }
 
   const suggestedPrevDay = suggestDeadlineForRows(rows);
-  const in3Days = `${dateKey(localDate(today).plus({ days: 3 }))}T23:59`;
-  const in7Days = `${dateKey(localDate(today).plus({ days: 7 }))}T23:59`;
   const initialConditions = {
     first: get("first", activeEvent?.starts_on ?? initialDate ?? ""),
     last: get("last", activeEvent ? dateKey(localDate(activeEvent.ends_before).minus({ days: 1 })) : initialDate ?? ""),
@@ -411,11 +410,11 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
   const removedCount = removedExisting.length;
   const answeredTotal = poll ? poll.member_answered + poll.guest_count : 0;
 
-  const candidateListSection = <div className="candidate-list-block stack compact">
+  const candidateListSection = (!isEditingExisting && rows.length === 0) ? null : <div className="candidate-list-block stack compact">
     <div className="section-heading">
       <h3 className="subheading">{isEditingExisting ? `保存済みの候補（${rows.length} / 30）` : `選択中の候補（${rows.length} / 30）`}</h3>
       <div className="actions">
-        {rows.length < 30 && <button type="button" className="button secondary compact-button" onClick={addManualRow}>
+        {isEditingExisting && rows.length < 30 && <button type="button" className="button secondary compact-button" onClick={addManualRow}>
           <Plus aria-hidden="true" size={14} />手動で1件追加
         </button>}
         {!isEditingExisting && rows.length >= 2 && <button type="button" className="button text-button compact-button" onClick={() => {
@@ -427,7 +426,7 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
     </div>
 
     {rows.length === 0 ? (
-      <p className="empty-box">{isEditingExisting ? "候補がありません。下の「候補を追加」から追加してください。" : "上のカレンダーから日付をタップすると候補に入ります。"}</p>
+      <p className="empty-box">候補がありません。下の「候補を追加する」から追加してください。</p>
     ) : (
       <div className="slot-list">
         {rows.map((row, index) => {
@@ -560,7 +559,7 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
             <details className="disclosure compact-disclosure" open={Boolean(result?.generating) || undefined}>
               <summary>曜日・期間からまとめて作る</summary>
               <div className="disclosure-body">
-                <BatchSlotGenerator activeEvent={activeEvent} deadlineValue={deadlineValue} initialConditions={initialConditions}
+                <BatchSlotGenerator activeEvent={activeEvent} deadlineValue={deadlineTouched ? deadlineValue : ""} initialConditions={initialConditions}
                   onGenerate={handleBatchGenerate} onError={msg => { setClientError(msg); setStatusMessage(""); }} />
               </div>
             </details>
@@ -606,19 +605,25 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
           </div>}
 
           {candidateListSection}
-
-          <details className="disclosure" open={Boolean(result?.generating) || undefined}>
-            <summary>曜日・期間からまとめて作る</summary>
-            <div className="disclosure-body">
-              <BatchSlotGenerator activeEvent={activeEvent} deadlineValue={deadlineValue} initialConditions={initialConditions}
-                onGenerate={handleBatchGenerate} onError={msg => { setClientError(msg); setStatusMessage(""); }} />
-            </div>
-          </details>
         </section>
 
-        <details className="disclosure" open={Boolean(description || eventId) || undefined}>
-          <summary>メモ・関連イベント</summary>
-          <div className="disclosure-body">{optionalMetaFields}</div>
+        <details className="disclosure" open={Boolean(result?.generating || description || eventId) || undefined}>
+          <summary>詳細設定（メモ・関連イベント・一括作成）</summary>
+          <div className="disclosure-body stack">
+            {optionalMetaFields}
+            {rows.length < 30 && <div className="actions">
+              <button type="button" className="button secondary compact-button" onClick={addManualRow}>
+                <Plus aria-hidden="true" size={14} />手動で1件追加
+              </button>
+            </div>}
+            <details className="disclosure compact-disclosure" open={Boolean(result?.generating) || undefined}>
+              <summary>曜日・期間からまとめて作る</summary>
+              <div className="disclosure-body">
+                <BatchSlotGenerator activeEvent={activeEvent} deadlineValue={deadlineTouched ? deadlineValue : ""} initialConditions={initialConditions}
+                  onGenerate={handleBatchGenerate} onError={msg => { setClientError(msg); setStatusMessage(""); }} />
+              </div>
+            </details>
+          </div>
         </details>
 
         {deadlineSection}
@@ -645,8 +650,8 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
           )}
         </div>
         <div className="actions">
-          {!isEditingExisting && <button type="submit" className="button secondary" name="intent" value="draft">下書きに保存</button>}
-          <button type="submit" className="button primary" name="intent" value="save">{isEditingExisting ? "変更を保存" : "調整を作成"}</button>
+          {!isEditingExisting && <button type="submit" className="button secondary compact-button" name="intent" value="draft">下書き</button>}
+          <button type="submit" className="button primary compact-button" name="intent" value="save">{isEditingExisting ? "変更を保存" : "調整を作成"}</button>
         </div>
       </div>
     </Form>
@@ -753,7 +758,7 @@ export default function Polls({ loaderData, actionData }: Route.ComponentProps) 
       />}
 
       {canShare && !result?.link && !poll.has_share && <Form method="post" className="stack compact">
-        <p className="field-hint">タイトル・説明・回答締切・候補日時はリンクを開いた人に表示されます（タイトルと締切はリンクプレビューにも表示されます）。</p>
+        <p className="field-hint">登録不要で回答できるリンクを発行します（タイトル・締切はプレビュー表示）。</p>
         <div><button className="button primary" type="submit" name="intent" value="share">ゲスト用リンクを作る</button></div>
       </Form>}
 
@@ -815,15 +820,6 @@ export default function Polls({ loaderData, actionData }: Route.ComponentProps) 
         {poll.guest_respondents.length > 0 && <ul className="item-list result-list">{poll.guest_respondents.map(guest => <li key={guest.id}>
           <span>{guest.name}</span><ConfirmPollAction intent="invalidate_guest" value={guest.id} description={guest.name} />
         </li>)}</ul>}
-        {accepting && canFinalize && <details className="disclosure compact-disclosure">
-          <summary>受付中に候補を確定する</summary>
-          <div className="disclosure-body">
-            <ul className="item-list result-list">{poll.slots.map(slot => <li key={slot.id}>
-              <div><strong>{formatSlot(slot)}</strong><span className="summary-counts">○ {slot.yes} · △ {slot.maybe} · × {slot.no}</span></div>
-              <ConfirmPollAction intent="finalize" value={slot.id} description={formatSlot(slot)} />
-            </li>)}</ul>
-          </div>
-        </details>}
         {(isDraft || canFinalize) && <div className="actions">
           {accepting && <ConfirmPollAction intent="close" description="締め切ると回答受付を再開できません。" />}
           <ConfirmPollAction intent="cancel" />
