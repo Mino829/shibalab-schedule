@@ -94,6 +94,36 @@ export async function action({ context, params }: Route.ActionArgs) {
   }
 }
 
+export function meta({ loaderData }: Route.MetaArgs) {
+  const poll = loaderData?.poll;
+  if (!poll) {
+    return [
+      { title: "ShibaLab Schedule" },
+      { property: "og:title", content: "ShibaLab Schedule" },
+      { name: "robots", content: "noindex, nofollow" },
+    ];
+  }
+  if (!poll.accepting) {
+    return [
+      { title: "回答受付終了 | ShibaLab Schedule" },
+      { property: "og:title", content: "回答受付は終了しました | ShibaLab Schedule" },
+      { name: "robots", content: "noindex, nofollow" },
+    ];
+  }
+  const title = `${poll.title} の日程調整`;
+  const description = `候補 ${poll.slots.length}件 · 回答締切 ${formatInstant(poll.deadline)}（日本時間）· 登録不要で回答できます`;
+  return [
+    { title: `${title} | ShibaLab Schedule` },
+    { property: "og:type", content: "website" },
+    { property: "og:site_name", content: "ShibaLab Schedule" },
+    { property: "og:title", content: title },
+    { property: "og:description", content: description },
+    { name: "description", content: description },
+    { name: "twitter:card", content: "summary" },
+    { name: "robots", content: "noindex, nofollow" },
+  ];
+}
+
 export default function Guest({ loaderData: { poll, sitekey, saved, editing }, actionData }: Route.ComponentProps) {
   const votes = actionData?.votes ?? poll.votes;
   const canRespond = poll.accepting && !!sitekey;

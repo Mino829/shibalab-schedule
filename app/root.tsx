@@ -11,6 +11,15 @@ export async function loader({ context }: Route.LoaderArgs) {
 
 export function shouldRevalidate() { return false; }
 
+export function meta() {
+  return [
+    { title: "ShibaLab Schedule" },
+    { property: "og:title", content: "ShibaLab Schedule" },
+    { property: "og:site_name", content: "ShibaLab Schedule" },
+    { name: "twitter:card", content: "summary" },
+  ];
+}
+
 export function Layout({ children }: { children: ReactNode }) {
   const root = useRouteLoaderData<typeof loader>("root");
   return <html lang="ja">
@@ -20,8 +29,6 @@ export function Layout({ children }: { children: ReactNode }) {
       <meta name="color-scheme" content="light dark" />
       <meta name="theme-color" content="#f7f7f8" media="(prefers-color-scheme: light)" />
       <meta name="theme-color" content="#0b0b0d" media="(prefers-color-scheme: dark)" />
-      <meta property="og:title" content="ShibaLab Schedule" />
-      <title>ShibaLab Schedule</title>
       <link rel="icon" type="image/svg+xml" href="/icon.svg" />
       <link rel="manifest" href="/manifest.webmanifest" />
       <Meta /><Links />

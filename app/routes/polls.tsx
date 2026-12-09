@@ -1,4 +1,4 @@
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Check, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { DateTime } from "luxon";
 import { useEffect, useRef, useState } from "react";
 import { data, Link, redirect } from "react-router";
@@ -7,16 +7,15 @@ import type { Route } from "./+types/polls";
 import { ConfirmDialog, Feedback, PageTitle, ShareLink, StatusMessage } from "../components/common";
 import { DateField, DateTimeFields, TimeField } from "../components/date-time";
 import { Form } from "../components/form";
-import { SlotBuilder, slotsToRows } from "../components/slot-builder";
+import { BatchSlotGenerator, SlotCalendarPicker, slotsToRows } from "../components/slot-builder";
 import type { CandidateRow } from "../components/slot-builder";
-import { VotingFields } from "../components/voting";
 import { membership } from "../lib/access.server";
 import { listEvents } from "../lib/events.server";
 import { calendarBack, date, dateTimeFormValue, ids, requiredInstant, text, time, title } from "../lib/forms";
 import { listPolls, pollDetail } from "../lib/poll-read.server";
 import { managePoll, savePoll } from "../lib/poll-write.server";
 import { actionError, randomToken, readForm, tokenHash } from "../lib/request.server";
-import { dateKey, eventWindowText, formatDate, formatInstant, formatSlot, generateSlots, localDate, localInputToUtc, normalizeTimeInput, readVotes, timeInput, weekdays, zone } from "../lib/schedule";
+import { choices, dateKey, eventWindowText, formatDate, formatInstant, formatSlot, generateSlots, localDate, localInputToUtc, normalizeTimeInput, readVotes, timeInput, weekdays, zone } from "../lib/schedule";
 import type { CalendarEvent, PollDetail, SlotInput, Votes } from "../lib/schedule";
 import { memberVote } from "../lib/vote.server";
 
@@ -27,6 +26,7 @@ const conditions = z.object({ first: date, last: date, from: time, to: time,
   weekdays: z.array(z.coerce.number().int().min(1).max(7)).max(7),
   excluded: z.array(date).max(90), limit: z.coerce.number().int().min(1).max(30) });
 const states = { draft: "下書き", open: "受付中", closed: "受付終了", finalized: "確定", cancelled: "中止" } as const;
+const choiceMarks = { yes: "○", maybe: "△", no: "×" } as const;
 type PollAction = { error?: string; link?: string; revision?: string; generating?: boolean; rows?: SlotInput[]; values?: Record<string, string>; days?: string[]; votes?: Votes; saved?: string };
 const savedMessages: Partial<Record<"open" | "close" | "unshare" | "cancel" | "invalidate_guest", string>> = {
   open: "回答受付を開始しました。",
@@ -37,6 +37,7 @@ const savedMessages: Partial<Record<"open" | "close" | "unshare" | "cancel" | "i
 };
 
 function readCandidateCount(value: string) {
+  if (!/^\d+$/.test(value)) return null;
   const count = Number(value);
   return Number.isInteger(count) && count >= 0 && count <= 30 ? count : null;
 }
@@ -168,7 +169,7 @@ function isRowComplete(row: CandidateRow) {
   return Boolean(row.day && row.start && row.end);
 }
 
-function rowSignature(row: Omit<CandidateRow, "key">) {
+function rowSignature(row: Pick<CandidateRow, "day" | "start" | "end" | "endDay">) {
   return `${row.day}|${row.start}|${row.endDay || row.day}|${row.end}`;
 }
 
@@ -183,6 +184,11 @@ function formatRowSummary(row: CandidateRow) {
   if (!isRowComplete(row)) return "未入力の候補";
   const endPrefix = row.endDay && row.endDay !== row.day ? `${formatDate(row.endDay)} ` : "";
   return `${formatDate(row.day)} ${row.start}〜${endPrefix}${row.end}`;
+}
+
+function formatDeadlineSummary(value: string) {
+  const utc = localInputToUtc(value);
+  return utc ? formatInstant(utc) : "未設定";
 }
 
 function suggestDeadlineForRows(rows: CandidateRow[]) {
@@ -210,9 +216,21 @@ function eventSummaryText(event: CalendarEvent) {
   return parts.join(" · ");
 }
 
+function pollShareMessage(poll: PollDetail) {
+  const ordered = [...poll.slots].sort((a, b) => a.starts_at.localeCompare(b.starts_at));
+  const first = ordered[0] ? formatSlot(ordered[0]) : "";
+  const slotLine = ordered.length > 1 ? `候補：${first} ほか${ordered.length - 1}件` : first ? `候補：${first}` : "";
+  return [
+    `【日程調整】${poll.title}`,
+    slotLine,
+    `締切：${formatInstant(poll.deadline)}（日本時間）`,
+  ].filter(Boolean).join("\n");
+}
+
 function Editor({ poll, events, event, today, initialDate, base, result }: {
   poll: PollDetail | null; events: CalendarEvent[]; event: string; today: string; initialDate: string; base: string; result?: PollAction;
 }) {
+  const isEditingExisting = poll !== null;
   const previous = result?.rows?.length ? result.rows : poll?.slots ?? [];
   const get = (name: string, fallback: string = "") => result?.values?.[name] ?? fallback;
   const initialEventId = get("event_id", poll?.event_id ?? event);
@@ -230,6 +248,7 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
     if (!previous.length) return [];
     return slotsToRows(previous, 0);
   });
+  const [removedExisting, setRemovedExisting] = useState<CandidateRow[]>([]);
   const [editingKeys, setEditingKeys] = useState<number[]>(() =>
     rows.filter(row => !isRowComplete(row)).map(row => row.key));
   const nextKey = useRef(rows.length);
@@ -240,6 +259,7 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
   const [deadlineValue, setDeadlineValue] = useState(initialDeadline);
   const [deadlineAuto, setDeadlineAuto] = useState(false);
   const [deadlineTouched, setDeadlineTouched] = useState(Boolean(initialDeadline || poll));
+  const [deadlineOpen, setDeadlineOpen] = useState(() => Boolean(!initialDeadline || result?.error));
 
   const [statusMessage, setStatusMessage] = useState(() =>
     result?.generating && result.rows?.length ? `${result.rows.length}件の候補を作成しました。` : "");
@@ -263,6 +283,7 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
     if (suggested) {
       setDeadlineValue(suggested);
       setDeadlineAuto(true);
+      setDeadlineOpen(false);
     }
   }
 
@@ -275,19 +296,52 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
     }
   }
 
-  function addPickedSlots(entries: Omit<CandidateRow, "key">[]) {
+  function toggleDaySlot(day: string, start: string, end: string) {
     setClientError("");
+    const targetSig = rowSignature({ day, start, end, endDay: "" });
+    const match = rows.find(row => rowSignature(row) === targetSig);
+    if (match) {
+      removeRow(match.key);
+      setStatusMessage(`${formatDate(day)} ${start}〜${end} を削除しました。`);
+      return;
+    }
+    if (rows.length >= 30) {
+      setClientError("候補は最大30件までです。");
+      return;
+    }
+    const merged = [...rows, { key: nextKey.current++, day, start, end, endDay: "" }].sort(compareRows);
+    setRows(merged);
+    setStatusMessage(`${formatDate(day)} ${start}〜${end} を追加しました。`);
+    maybeAutoFillDeadline(merged);
+  }
+
+  function handleBatchGenerate(slots: SlotInput[], message: string, mode: "replace" | "append") {
+    setClientError("");
+    const generatedRows = slotsToRows(slots, nextKey.current);
+    nextKey.current += generatedRows.length;
+    if (mode === "replace") {
+      if (isEditingExisting) {
+        const existingToArchive = rows.filter(r => r.existingId);
+        if (existingToArchive.length) setRemovedExisting(prev => [...prev, ...existingToArchive]);
+      }
+      setRows(generatedRows);
+      setEditingKeys([]);
+      shouldFocusStatus.current = true;
+      setStatusMessage(message);
+      maybeAutoFillDeadline(generatedRows);
+      return;
+    }
     const existingSigs = new Set(rows.map(rowSignature));
     const additions: CandidateRow[] = [];
-    for (const entry of entries) {
+    for (const row of generatedRows) {
       if (rows.length + additions.length >= 30) break;
-      const sig = rowSignature(entry);
+      const sig = rowSignature(row);
       if (existingSigs.has(sig)) continue;
       existingSigs.add(sig);
-      additions.push({ ...entry, key: nextKey.current++ });
+      additions.push(row);
     }
     if (!additions.length) {
-      setClientError("選択した候補はすべて追加済みか、上限（30件）に達しています。");
+      setClientError("追加できる新しい候補がありません（重複または上限30件）。");
       return;
     }
     const merged = [...rows, ...additions].sort(compareRows);
@@ -297,24 +351,14 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
     maybeAutoFillDeadline(merged);
   }
 
-  function replaceGeneratedSlots(slots: SlotInput[], message: string) {
-    setClientError("");
-    const nextRows = slotsToRows(slots, nextKey.current);
-    nextKey.current += nextRows.length;
-    setRows(nextRows);
-    setEditingKeys([]);
-    shouldFocusStatus.current = true;
-    setStatusMessage(message);
-    maybeAutoFillDeadline(nextRows);
-  }
-
   function addManualRow() {
     if (rows.length >= 30) return;
     setClientError("");
     const lastRow = rows[rows.length - 1];
+    const tomorrow = dateKey(localDate(today).plus({ days: 1 }));
     const nextDay = lastRow?.day && localDate(lastRow.day).isValid
       ? dateKey(localDate(lastRow.day).plus({ days: 1 }))
-      : activeEvent?.starts_on || initialDate || dateKey(localDate(today).plus({ days: 1 }));
+      : activeEvent?.starts_on || (initialDate && initialDate > today ? initialDate : tomorrow);
     const start = lastRow?.start || activeEvent?.opens_at?.slice(0, 5) || "13:00";
     const end = lastRow?.end || activeEvent?.closes_at?.slice(0, 5) || "16:00";
     const key = nextKey.current++;
@@ -329,8 +373,19 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
   }
 
   function removeRow(key: number) {
+    const target = rows.find(row => row.key === key);
+    if (target?.existingId) {
+      setRemovedExisting(prev => [...prev, target]);
+    }
     setRows(current => current.filter(row => row.key !== key));
     setEditingKeys(current => current.filter(id => id !== key));
+  }
+
+  function restoreRow(key: number) {
+    const target = removedExisting.find(row => row.key === key);
+    if (!target || rows.length >= 30) return;
+    setRemovedExisting(prev => prev.filter(row => row.key !== key));
+    setRows(current => [...current, target].sort(compareRows));
   }
 
   function toggleEditRow(key: number) {
@@ -352,157 +407,298 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
     excluded: get("excluded", ""),
   };
 
-  return <div className="workspace-page stack narrow-page">
-    <PageTitle title={poll ? "日程調整を編集" : "日程調整を作成"}><Link className="button secondary" to={`${base}/polls${poll ? `/${poll.id}` : ""}`}>戻る</Link></PageTitle>
-    <Form method="post" className="panel stack form-panel">
+  const addedCount = isEditingExisting ? rows.filter(r => !r.existingId).length : rows.length;
+  const removedCount = removedExisting.length;
+  const answeredTotal = poll ? poll.member_answered + poll.guest_count : 0;
+
+  const candidateListSection = <div className="candidate-list-block stack compact">
+    <div className="section-heading">
+      <h3 className="subheading">{isEditingExisting ? `保存済みの候補（${rows.length} / 30）` : `選択中の候補（${rows.length} / 30）`}</h3>
+      <div className="actions">
+        {rows.length < 30 && <button type="button" className="button secondary compact-button" onClick={addManualRow}>
+          <Plus aria-hidden="true" size={14} />手動で1件追加
+        </button>}
+        {!isEditingExisting && rows.length >= 2 && <button type="button" className="button text-button compact-button" onClick={() => {
+          setRows([]);
+          setEditingKeys([]);
+          setStatusMessage("");
+        }}>すべて削除</button>}
+      </div>
+    </div>
+
+    {rows.length === 0 ? (
+      <p className="empty-box">{isEditingExisting ? "候補がありません。下の「候補を追加」から追加してください。" : "上のカレンダーから日付をタップすると候補に入ります。"}</p>
+    ) : (
+      <div className="slot-list">
+        {rows.map((row, index) => {
+          const prefix = `slot_${index}`;
+          const expanded = editingKeys.includes(row.key) || !isRowComplete(row);
+          if (!expanded) {
+            return <div key={row.key} className="candidate-row slot-item">
+              <input type="hidden" name={`${prefix}_start_date`} value={row.day} />
+              <input type="hidden" name={`${prefix}_start_time`} value={row.start} />
+              <input type="hidden" name={`${prefix}_end_time`} value={row.end} />
+              <input type="hidden" name={`${prefix}_end_date`} value={row.endDay} />
+              <div className="slot-summary-group">
+                <span className="slot-summary">
+                  <span className="slot-index">{index + 1}</span>
+                  <strong>{formatRowSummary(row)}</strong>
+                </span>
+                {isEditingExisting && (row.tally
+                  ? <span className="slot-tally">○{row.tally.yes} △{row.tally.maybe} ×{row.tally.no}</span>
+                  : <span className="tag cal-activity">新規</span>)}
+              </div>
+              <span className="slot-actions">
+                <button type="button" className="button text-button compact-button" aria-label={`候補 ${index + 1}を編集`}
+                  onClick={() => toggleEditRow(row.key)}><Pencil size={14} aria-hidden="true" />編集</button>
+                <button type="button" className="icon-button compact-icon" aria-label={`候補 ${index + 1}を削除`}
+                  onClick={() => removeRow(row.key)}><Trash2 size={15} aria-hidden="true" /></button>
+              </span>
+            </div>;
+          }
+          return <fieldset key={row.key} className="candidate-row editing">
+            <legend>候補 {index + 1}</legend>
+            <div className="candidate-fields">
+              <DateField name={`${prefix}_start_date`} label="日付" value={row.day} onChange={day => updateRow(row.key, { day })} />
+              <TimeField name={`${prefix}_start_time`} label="開始時刻" value={row.start} onChange={start => updateRow(row.key, { start })} />
+              <TimeField name={`${prefix}_end_time`} label="終了時刻" value={row.end} onChange={end => updateRow(row.key, { end })} />
+            </div>
+            <div className="actions candidate-options">
+              <details className="candidate-end-day" open={!!row.endDay || undefined}>
+                <summary>終了日を変更</summary>
+                <DateField name={`${prefix}_end_date`} label="終了日" value={row.endDay} onChange={endDay => updateRow(row.key, { endDay })} />
+              </details>
+              <div className="actions">
+                {isRowComplete(row) && <button type="button" className="button secondary compact-button"
+                  onClick={() => toggleEditRow(row.key)}>完了</button>}
+                <button aria-label={`候補 ${index + 1}を削除`} className="button text-button compact-button" type="button"
+                  onClick={() => removeRow(row.key)}>削除</button>
+              </div>
+            </div>
+          </fieldset>;
+        })}
+      </div>
+    )}
+
+    {removedExisting.length > 0 && <div className="stack compact removed-list">
+      <span className="subheading">削除予定（保存時に集計から除外）</span>
+      {removedExisting.map(row => <div key={row.key} className="slot-item removed">
+        <span className="slot-summary"><s>{formatRowSummary(row)}</s></span>
+        <button type="button" className="button text-button compact-button" onClick={() => restoreRow(row.key)}>
+          <RotateCcw size={14} aria-hidden="true" />元に戻す
+        </button>
+      </div>)}
+    </div>}
+  </div>;
+
+  const deadlineSection = <section className="stack compact poll-editor-section" aria-labelledby="deadline-heading"
+    hidden={!isEditingExisting && !deadlineOpen}>
+    <div className="section-heading">
+      <h2 ref={deadlineHeading} id="deadline-heading" tabIndex={-1}>回答締切</h2>
+      <p className="muted">日本時間</p>
+    </div>
+    <div className="chip-row" role="group" aria-label="回答締切のプリセット">
+      {suggestedPrevDay && <button type="button" className="chip" aria-pressed={deadlineValue === suggestedPrevDay}
+        onClick={() => { setDeadlineValue(suggestedPrevDay); setDeadlineTouched(true); setDeadlineAuto(false); }}>
+        {deadlineValue === suggestedPrevDay && <Check size={14} aria-hidden="true" />}
+        <span>最初の候補の前日</span>
+      </button>}
+      <button type="button" className="chip" aria-pressed={deadlineValue === in3Days}
+        onClick={() => { setDeadlineValue(in3Days); setDeadlineTouched(true); setDeadlineAuto(false); }}>
+        {deadlineValue === in3Days && <Check size={14} aria-hidden="true" />}
+        <span>3日後 23:59</span>
+      </button>
+      <button type="button" className="chip" aria-pressed={deadlineValue === in7Days}
+        onClick={() => { setDeadlineValue(in7Days); setDeadlineTouched(true); setDeadlineAuto(false); }}>
+        {deadlineValue === in7Days && <Check size={14} aria-hidden="true" />}
+        <span>1週間後 23:59</span>
+      </button>
+    </div>
+    <DateTimeFields name="deadline" label="回答締切の日時（日本時間）" value={deadlineValue}
+      onChange={next => { setDeadlineValue(next); setDeadlineTouched(true); setDeadlineAuto(false); }} required hideLegend />
+    {deadlineAuto && <p className="field-hint">最初の候補に合わせて自動設定しました。</p>}
+  </section>;
+
+  const optionalMetaFields = <div className="stack compact">
+    {events.length > 0 ? <div className="stack compact">
+      <label className="field-label">
+        <span className="label-text">関連イベント</span>
+        <select name="event_id" value={eventId} onChange={e => handleEventChange(e.currentTarget.value)}>
+          <option value="">なし</option>
+          {events.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+        </select>
+      </label>
+      {activeEvent && <p className="field-hint">{eventSummaryText(activeEvent)}</p>}
+    </div> : <input type="hidden" name="event_id" value="" />}
+    <label className="field-label">
+      <span className="label-text">メモ</span>
+      <textarea name="description" rows={2} maxLength={800} defaultValue={description} placeholder="集合場所や持ち物など（任意）" />
+    </label>
+  </div>;
+
+  return <div className="workspace-page stack narrow-page poll-editor-page">
+    <PageTitle title={isEditingExisting ? "候補を編集" : "日程調整を作成"}>
+      <Link className="button secondary" to={`${base}/polls${poll ? `/${poll.id}` : ""}`}>キャンセル</Link>
+    </PageTitle>
+    <Form method="post" className="panel stack form-panel editor-form">
       <Feedback message={clientError || result?.error} />
       {poll && <input type="hidden" name="version" value={poll.version} />}
       <input type="hidden" name="candidate_count" value={rows.length} />
 
-      <div className="stack compact">
-        <label className="field-label">
-          <span className="label-text">タイトル<span className="req-mark" aria-hidden="true">*</span></span>
-          <input name="title" required maxLength={120} value={titleValue} onChange={e => setTitleValue(e.currentTarget.value)}
-            placeholder="日程調整のタイトル" />
-        </label>
-        {events.length > 0 ? <div className="stack compact">
-          <label className="field-label">
-            <span className="label-text">関連イベント</span>
-            <select name="event_id" value={eventId} onChange={e => handleEventChange(e.currentTarget.value)}>
-              <option value="">なし</option>
-              {events.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
-            </select>
-          </label>
-          {activeEvent && <p className="field-hint">{eventSummaryText(activeEvent)}</p>}
-        </div> : <input type="hidden" name="event_id" value="" />}
-        <label className="field-label">
-          <span className="label-text">メモ</span>
-          <textarea name="description" rows={2} maxLength={800} defaultValue={description} placeholder="集合場所や持ち物など（任意）" />
-        </label>
-      </div>
+      {isEditingExisting ? <>
+        {answeredTotal > 0 && <p className="feedback">回答済み {answeredTotal}人：日時を変更・削除した候補の回答は集計から外れます。</p>}
 
-      <section className="stack compact poll-editor-section" aria-labelledby="candidate-heading">
-        <div className="section-heading">
-          <h2 id="candidate-heading">候補日時</h2>
-          <span className="muted">{rows.length} / 30</span>
+        {statusMessage && <p role="status" ref={statusRef} tabIndex={-1} className="feedback success">{statusMessage}</p>}
+
+        {candidateListSection}
+
+        <details className="disclosure" open={Boolean(result?.generating) || undefined}>
+          <summary>候補を追加する（カレンダー・条件から自動作成）</summary>
+          <div className="disclosure-body stack">
+            <SlotCalendarPicker today={today} initialDate={initialDate} activeEvent={activeEvent} rows={rows}
+              onToggleDaySlot={toggleDaySlot} onError={msg => { setClientError(msg); setStatusMessage(""); }} />
+            <details className="disclosure compact-disclosure" open={Boolean(result?.generating) || undefined}>
+              <summary>曜日・期間からまとめて作る</summary>
+              <div className="disclosure-body">
+                <BatchSlotGenerator activeEvent={activeEvent} deadlineValue={deadlineValue} initialConditions={initialConditions}
+                  onGenerate={handleBatchGenerate} onError={msg => { setClientError(msg); setStatusMessage(""); }} />
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <details className="disclosure" open={Boolean(result?.error) || undefined}>
+          <summary>タイトル・メモ・締切を編集</summary>
+          <div className="disclosure-body stack compact">
+            <label className="field-label">
+              <span className="label-text">タイトル<span className="req-mark" aria-hidden="true">*</span></span>
+              <input name="title" required maxLength={120} value={titleValue} onChange={e => setTitleValue(e.currentTarget.value)} />
+            </label>
+            {optionalMetaFields}
+            {deadlineSection}
+          </div>
+        </details>
+      </> : <>
+        <div className="stack compact">
+          <label className="field-label">
+            <span className="label-text">タイトル<span className="req-mark" aria-hidden="true">*</span></span>
+            <input name="title" required maxLength={120} value={titleValue} onChange={e => setTitleValue(e.currentTarget.value)}
+              placeholder="日程調整のタイトル" />
+          </label>
+          {activeEvent && <p className="field-hint">関連イベント：{activeEvent.title}（{eventSummaryText(activeEvent)}）</p>}
         </div>
 
-        <SlotBuilder
-          today={today}
-          initialDate={initialDate}
-          activeEvent={activeEvent}
-          existingCount={rows.length}
-          deadlineValue={deadlineValue}
-          defaultTab={result?.generating ? "auto" : "pick"}
-          initialConditions={initialConditions}
-          onAddSlots={addPickedSlots}
-          onReplaceSlots={replaceGeneratedSlots}
-          onError={message => { setClientError(message); setStatusMessage(""); }}
-        />
-
-        {statusMessage && <div className="section-heading">
-          <p role="status" ref={statusRef} tabIndex={-1} className="feedback success">{statusMessage}</p>
-          <a className="button secondary" href="#deadline-heading" onClick={e => {
-            e.preventDefault();
-            deadlineHeading.current?.focus();
-          }}>回答締切を確認する</a>
-        </div>}
-
-        <div className="candidate-list-block stack compact">
+        <section className="stack compact poll-editor-section" aria-labelledby="candidate-heading">
           <div className="section-heading">
-            <h3 className="subheading">追加済みの候補</h3>
-            <div className="actions">
-              {rows.length < 30 && <button type="button" className="button secondary compact-button" onClick={addManualRow}>
-                <Plus aria-hidden="true" size={15} />手動で1件追加
-              </button>}
-              {rows.length >= 2 && <button type="button" className="button text-button compact-button" onClick={() => {
-                setRows([]);
-                setEditingKeys([]);
-                setStatusMessage("");
-              }}>すべて削除</button>}
-            </div>
+            <h2 id="candidate-heading">候補日時</h2>
+            <span className="muted">{rows.length} / 30</span>
           </div>
 
-          {rows.length === 0 ? (
-            <p className="empty-box">まだ候補がありません。上のカレンダーから日付を選んで追加するか、「手動で1件追加」を押してください。</p>
+          <SlotCalendarPicker today={today} initialDate={initialDate} activeEvent={activeEvent} rows={rows}
+            onToggleDaySlot={toggleDaySlot} onError={msg => { setClientError(msg); setStatusMessage(""); }} />
+
+          {statusMessage && <div className="section-heading">
+            <p role="status" ref={statusRef} tabIndex={-1} className="feedback success">{statusMessage}</p>
+            <button type="button" className="button secondary compact-button" onClick={() => {
+              setDeadlineOpen(true);
+              setTimeout(() => deadlineHeading.current?.focus(), 0);
+            }}>回答締切を確認する</button>
+          </div>}
+
+          {candidateListSection}
+
+          <details className="disclosure" open={Boolean(result?.generating) || undefined}>
+            <summary>曜日・期間からまとめて作る</summary>
+            <div className="disclosure-body">
+              <BatchSlotGenerator activeEvent={activeEvent} deadlineValue={deadlineValue} initialConditions={initialConditions}
+                onGenerate={handleBatchGenerate} onError={msg => { setClientError(msg); setStatusMessage(""); }} />
+            </div>
+          </details>
+        </section>
+
+        <details className="disclosure" open={Boolean(description || eventId) || undefined}>
+          <summary>メモ・関連イベント</summary>
+          <div className="disclosure-body">{optionalMetaFields}</div>
+        </details>
+
+        {deadlineSection}
+      </>}
+
+      <div className="editor-dock">
+        <div className="editor-dock-summary">
+          {isEditingExisting ? (
+            <span className="muted">
+              {addedCount || removedCount ? `追加 ${addedCount} · 削除 ${removedCount}` : `候補 ${rows.length}件`}
+            </span>
           ) : (
-            <div className="slot-list">
-              {rows.map((row, index) => {
-                const prefix = `slot_${index}`;
-                const expanded = editingKeys.includes(row.key) || !isRowComplete(row);
-                if (!expanded) {
-                  return <div key={row.key} className="candidate-row slot-item">
-                    <input type="hidden" name={`${prefix}_start_date`} value={row.day} />
-                    <input type="hidden" name={`${prefix}_start_time`} value={row.start} />
-                    <input type="hidden" name={`${prefix}_end_time`} value={row.end} />
-                    <input type="hidden" name={`${prefix}_end_date`} value={row.endDay} />
-                    <span className="slot-summary">
-                      <span className="slot-index">{index + 1}</span>
-                      <strong>{formatRowSummary(row)}</strong>
-                    </span>
-                    <span className="slot-actions">
-                      <button type="button" className="button text-button compact-button" aria-label={`候補 ${index + 1}を編集`}
-                        onClick={() => toggleEditRow(row.key)}><Pencil size={15} aria-hidden="true" />編集</button>
-                      <button type="button" className="icon-button compact-icon" aria-label={`候補 ${index + 1}を削除`}
-                        onClick={() => removeRow(row.key)}><Trash2 size={16} aria-hidden="true" /></button>
-                    </span>
-                  </div>;
-                }
-                return <fieldset key={row.key} className="candidate-row editing">
-                  <legend>候補 {index + 1}</legend>
-                  <div className="candidate-fields">
-                    <DateField name={`${prefix}_start_date`} label="日付" value={row.day} onChange={day => updateRow(row.key, { day })} />
-                    <TimeField name={`${prefix}_start_time`} label="開始時刻" value={row.start} onChange={start => updateRow(row.key, { start })} />
-                    <TimeField name={`${prefix}_end_time`} label="終了時刻" value={row.end} onChange={end => updateRow(row.key, { end })} />
-                  </div>
-                  <div className="actions candidate-options">
-                    <details className="candidate-end-day" open={!!row.endDay || undefined}>
-                      <summary>終了日を変更</summary>
-                      <DateField name={`${prefix}_end_date`} label="終了日" value={row.endDay} onChange={endDay => updateRow(row.key, { endDay })} />
-                    </details>
-                    <div className="actions">
-                      {isRowComplete(row) && <button type="button" className="button secondary compact-button"
-                        onClick={() => toggleEditRow(row.key)}>完了</button>}
-                      <button aria-label={`候補 ${index + 1}を削除`} className="button text-button compact-button" type="button"
-                        onClick={() => removeRow(row.key)}>削除</button>
-                    </div>
-                  </div>
-                </fieldset>;
-              })}
+            <div className="dock-deadline">
+              <span className="muted">締切</span>
+              <strong>{formatDeadlineSummary(deadlineValue)}</strong>
+              <button type="button" className="button text-button compact-button" onClick={() => {
+                setDeadlineOpen(open => {
+                  const next = !open;
+                  if (next) setTimeout(() => deadlineHeading.current?.focus(), 0);
+                  return next;
+                });
+              }}>{deadlineOpen ? "閉じる" : "変更"}</button>
             </div>
           )}
         </div>
-      </section>
-
-      <section className="stack compact poll-editor-section" aria-labelledby="deadline-heading">
-        <div className="section-heading">
-          <h2 ref={deadlineHeading} id="deadline-heading" tabIndex={-1}>回答締切</h2>
-          <p className="muted">日本時間</p>
+        <div className="actions">
+          {!isEditingExisting && <button type="submit" className="button secondary" name="intent" value="draft">下書きに保存</button>}
+          <button type="submit" className="button primary" name="intent" value="save">{isEditingExisting ? "変更を保存" : "調整を作成"}</button>
         </div>
-        <div className="chip-row" role="group" aria-label="回答締切のプリセット">
-          {suggestedPrevDay && <button type="button" className="chip" aria-pressed={deadlineValue === suggestedPrevDay}
-            onClick={() => { setDeadlineValue(suggestedPrevDay); setDeadlineTouched(true); setDeadlineAuto(false); }}>最初の候補の前日</button>}
-          <button type="button" className="chip" aria-pressed={deadlineValue === in3Days}
-            onClick={() => { setDeadlineValue(in3Days); setDeadlineTouched(true); setDeadlineAuto(false); }}>3日後 23:59</button>
-          <button type="button" className="chip" aria-pressed={deadlineValue === in7Days}
-            onClick={() => { setDeadlineValue(in7Days); setDeadlineTouched(true); setDeadlineAuto(false); }}>1週間後 23:59</button>
-        </div>
-        <DateTimeFields name="deadline" label="回答締切の日時（日本時間）" value={deadlineValue}
-          onChange={next => { setDeadlineValue(next); setDeadlineTouched(true); setDeadlineAuto(false); }} required hideLegend />
-        {deadlineAuto && <p className="field-hint">最初の候補に合わせて自動設定しました。必要に応じて変更できます。</p>}
-      </section>
-
-      <div className="actions">
-        <button type="submit" className="button primary" name="intent" value="save">{poll ? "変更を保存" : "調整を作成"}</button>
-        {!poll && <button type="submit" className="button secondary" name="intent" value="draft">下書きに保存</button>}
       </div>
     </Form>
+  </div>;
+}
+
+function UnifiedPollSlotRow({ slot, vote, accepting, isBest, totalResponders, onVoteChange }: {
+  slot: PollDetail["slots"][number];
+  vote?: Votes[string];
+  accepting: boolean;
+  isBest: boolean;
+  totalResponders: number;
+  onVoteChange: () => void;
+}) {
+  const [selected, setSelected] = useState(Boolean(vote));
+  const yesRatio = totalResponders > 0 ? Math.round((slot.yes / totalResponders) * 100) : 0;
+  return <div className={`poll-slot-card${isBest ? " is-best" : ""}`}>
+    <div className="poll-slot-top">
+      <div className="poll-slot-title">
+        <strong>{formatSlot(slot)}</strong>
+        {isBest && <span className="tag cal-activity">最多</span>}
+      </div>
+      <div className="poll-slot-tally">
+        <span className="tally-yes">○ {slot.yes}</span>
+        <span>△ {slot.maybe}</span>
+        <span>× {slot.no}</span>
+        <span className="muted">未 {slot.unanswered}</span>
+      </div>
+    </div>
+    {totalResponders > 0 && <div className="tally-bar" aria-hidden="true"><span style={{ width: `${yesRatio}%` }} /></div>}
+    {accepting && <fieldset className="inline-vote">
+      <legend className="sr-only">{formatSlot(slot)}の自分の回答</legend>
+      <div className="vote-choices">
+        {choices.map(choice => <label className="vote-choice" key={choice.value}>
+          <input name={`vote:${slot.id}`} type="radio" value={choice.value} defaultChecked={vote === choice.value}
+            onChange={() => { setSelected(true); onVoteChange(); }} />
+          <span><span className="choice-mark" aria-hidden="true">{choiceMarks[choice.value]}</span> {choice.label}</span>
+        </label>)}
+        {(vote || selected) && <label className="vote-choice clear-vote">
+          <input name={`vote:${slot.id}`} type="radio" value="" onChange={onVoteChange} />
+          <span>未回答</span>
+        </label>}
+      </div>
+    </fieldset>}
   </div>;
 }
 
 export default function Polls({ loaderData, actionData }: Route.ComponentProps) {
   const { base, poll, editing, snapshot, event, today, initialDate, back, accepting } = loaderData;
   const result = actionData as PollAction | undefined;
+  const [votesDirty, setVotesDirty] = useState(false);
+
   if (editing) return <Editor key={result?.revision ?? poll?.id ?? "new"} base={base} poll={poll} events={snapshot?.events ?? []}
     event={event} today={today} initialDate={initialDate} result={result} />;
   if (!poll) return <div className="workspace-page stack">
@@ -514,60 +710,124 @@ export default function Polls({ loaderData, actionData }: Route.ComponentProps) 
       </Link></li>)}
     </ul>{!snapshot?.polls.length && <p className="empty">日程調整はありません。</p>}</section>
   </div>;
+
   const canFinalize = poll.can_manage && ["open", "closed"].includes(poll.state);
   const isDraft = poll.state === "draft";
   const canShare = poll.can_manage && accepting;
   const activityHref = poll.activity_id
     ? `${base}/activities/${poll.activity_id}${back.startsWith(`${base}?`) ? `?${new URLSearchParams({ back })}` : ""}`
     : null;
-  return <div className="workspace-page stack">
-    <PageTitle title={poll.title}><Link className="button secondary" to={back}>戻る</Link>
-      {poll.can_manage && (poll.state === "draft" || poll.state === "open") && <Link className="button secondary" to="?edit=1">候補を編集</Link>}
-      {activityHref && <Link className="button primary" to={activityHref}>確定予定を表示</Link>}
+  const votes = result?.votes ?? poll.my_votes;
+  const maxYes = Math.max(0, ...poll.slots.map(slot => slot.yes));
+  const totalResponders = poll.member_total + poll.guest_count;
+
+  return <div className="workspace-page stack narrow-page">
+    <PageTitle title={poll.title}>
+      <Link className="button secondary compact-button" to={back}>戻る</Link>
+      {poll.can_manage && (poll.state === "draft" || poll.state === "open") && <Link className="button secondary compact-button" to="?edit=1">候補を編集</Link>}
     </PageTitle>
     <Feedback message={result?.error} />
     <StatusMessage message={result?.saved} />
+
     <section className="panel form-panel stack compact">
-      <div className="actions"><span className="tag cal-candidate">{poll.state === "open" && !accepting ? "受付終了" : states[poll.state]}</span>
-        <span className="muted">回答締切 <time dateTime={poll.deadline}>{formatInstant(poll.deadline)}</time>（日本時間）</span></div>
+      <div className="actions">
+        <span className="tag cal-candidate">{poll.state === "open" && !accepting ? "受付終了" : states[poll.state]}</span>
+        <span className="muted">締切 <time dateTime={poll.deadline}>{formatInstant(poll.deadline)}</time></span>
+      </div>
       {poll.description && <p className="prose-text">{poll.description}</p>}
-      <div className="actions"><span>メンバー回答 <strong>{poll.member_answered} / {poll.member_total}</strong></span><span>ゲスト回答 <strong>{poll.guest_count}人</strong></span></div>
+      <div className="poll-stats">
+        <span>メンバー回答 <strong>{poll.member_answered} / {poll.member_total}</strong></span>
+        <span>ゲスト回答 <strong>{poll.guest_count}人</strong></span>
+      </div>
+
       {poll.can_manage && isDraft && <Form method="post">
         <button type="submit" className="button primary" name="intent" value="open">回答受付を開始</button>
       </Form>}
-      {canShare && result?.link && <ShareLink label="ゲスト用の回答リンク" url={result.link} primaryCopy />}
-      {canShare && !result?.link && (poll.has_share
-        ? <ConfirmPollAction intent="share" description="以前のリンクは使えなくなります。既存のゲストは同じブラウザからも回答を編集できなくなるため、重複回答に注意してください。" />
-        : <Form method="post" className="stack compact">
-          <p className="muted">タイトル・説明・回答締切・候補日時は、リンクを開いた人にそのまま表示されます。</p>
-          <div><button className="button primary" type="submit" name="intent" value="share">ゲスト用リンクを作る</button></div>
-        </Form>)}
+
+      {canShare && result?.link && <ShareLink
+        label="ゲスト用の回答リンク"
+        url={result.link}
+        primaryCopy
+        shareTitle={`${poll.title} の日程調整`}
+        shareText={pollShareMessage(poll)}
+      />}
+
+      {canShare && !result?.link && !poll.has_share && <Form method="post" className="stack compact">
+        <p className="field-hint">タイトル・説明・回答締切・候補日時はリンクを開いた人に表示されます（タイトルと締切はリンクプレビューにも表示されます）。</p>
+        <div><button className="button primary" type="submit" name="intent" value="share">ゲスト用リンクを作る</button></div>
+      </Form>}
+
+      {canShare && !result?.link && poll.has_share && (
+        <p className="field-hint">ゲスト用リンクを公開中です。再発行や公開停止は下の「調整の管理」から行えます。</p>
+      )}
+
       {canFinalize && !accepting && <div><a className="button primary" href="#poll-results">候補を選んで確定</a></div>}
+      {activityHref && <div><Link className="button primary" to={activityHref}>確定予定を表示</Link></div>}
     </section>
+
     <section id="poll-results" className="panel form-panel stack compact" tabIndex={-1}>
-      <h2>候補別の集計</h2>
-      <ul className="item-list result-list">{poll.slots.map(slot => <li key={slot.id}>
-        <div><strong>{formatSlot(slot)}</strong><span className="summary-counts">参加可 {slot.yes} · 未定 {slot.maybe} · 参加不可 {slot.no} · メンバー未回答 {slot.unanswered}</span></div>
-        {canFinalize && <ConfirmPollAction intent="finalize" value={slot.id} description={formatSlot(slot)} />}
-      </li>)}</ul>
+      <div className="section-heading">
+        <h2>{accepting ? "候補の集計と自分の回答" : "候補別の集計"}</h2>
+        <span className="muted">{poll.slots.length}件</span>
+      </div>
+
+      {accepting ? (
+        <Form method="post" className="stack compact" onSubmit={() => setVotesDirty(false)}>
+          <div className="poll-slot-list">
+            {poll.slots.map(slot => <UnifiedPollSlotRow
+              key={slot.id}
+              slot={slot}
+              vote={votes[slot.id]}
+              accepting
+              isBest={maxYes > 0 && slot.yes === maxYes}
+              totalResponders={totalResponders}
+              onVoteChange={() => setVotesDirty(true)}
+            />)}
+          </div>
+          <div className={`vote-save-bar${votesDirty ? " is-dirty" : ""}`}>
+            <button className="button primary" type="submit" name="intent" value="vote">回答を保存</button>
+          </div>
+        </Form>
+      ) : (
+        <div className="poll-slot-list">
+          {poll.slots.map(slot => <div key={slot.id} className="stack compact">
+            <UnifiedPollSlotRow
+              slot={slot}
+              accepting={false}
+              isBest={maxYes > 0 && slot.yes === maxYes}
+              totalResponders={totalResponders}
+              onVoteChange={() => {}}
+            />
+            {canFinalize && <div className="actions"><ConfirmPollAction intent="finalize" value={slot.id} description={formatSlot(slot)} /></div>}
+          </div>)}
+        </div>
+      )}
     </section>
-    {accepting && <section className="panel form-panel stack compact">
-      <h2>自分の回答</h2>
-      <Form method="post" className="stack"><VotingFields slots={[...poll.slots].sort((a, b) => a.starts_at.localeCompare(b.starts_at))} votes={result?.votes ?? poll.my_votes} />
-        <div><button className="button primary" type="submit" name="intent" value="vote">回答を保存</button></div>
-      </Form>
-    </section>}
-    {poll.can_manage && (poll.has_share || poll.guest_respondents.length > 0 || isDraft || canFinalize) && <details className="panel generator">
+
+    {poll.can_manage && (poll.has_share || poll.guest_respondents.length > 0 || isDraft || canFinalize) && <details className="panel disclosure manage-disclosure">
       <summary>調整の管理</summary>
-      <div className="stack compact">
-      {poll.has_share && <ConfirmPollAction intent="unshare" />}
-      {poll.guest_respondents.length > 0 && <ul className="item-list result-list">{poll.guest_respondents.map(guest => <li key={guest.id}>
-        <span>{guest.name}</span><ConfirmPollAction intent="invalidate_guest" value={guest.id} description={guest.name} />
-      </li>)}</ul>}
-      {(isDraft || canFinalize) && <div className="actions">
-        {accepting && <ConfirmPollAction intent="close" description="締め切ると回答受付を再開できません。" />}
-        <ConfirmPollAction intent="cancel" />
-      </div>}
+      <div className="disclosure-body stack compact">
+        {canShare && poll.has_share && <div className="actions">
+          <ConfirmPollAction intent="share" description="以前のリンクは使えなくなります。既存のゲストは同じブラウザからも回答を編集できなくなるため、重複回答に注意してください。" />
+          <ConfirmPollAction intent="unshare" />
+        </div>}
+        {!canShare && poll.has_share && <div className="actions"><ConfirmPollAction intent="unshare" /></div>}
+        {poll.guest_respondents.length > 0 && <ul className="item-list result-list">{poll.guest_respondents.map(guest => <li key={guest.id}>
+          <span>{guest.name}</span><ConfirmPollAction intent="invalidate_guest" value={guest.id} description={guest.name} />
+        </li>)}</ul>}
+        {accepting && canFinalize && <details className="disclosure compact-disclosure">
+          <summary>受付中に候補を確定する</summary>
+          <div className="disclosure-body">
+            <ul className="item-list result-list">{poll.slots.map(slot => <li key={slot.id}>
+              <div><strong>{formatSlot(slot)}</strong><span className="summary-counts">○ {slot.yes} · △ {slot.maybe} · × {slot.no}</span></div>
+              <ConfirmPollAction intent="finalize" value={slot.id} description={formatSlot(slot)} />
+            </li>)}</ul>
+          </div>
+        </details>}
+        {(isDraft || canFinalize) && <div className="actions">
+          {accepting && <ConfirmPollAction intent="close" description="締め切ると回答受付を再開できません。" />}
+          <ConfirmPollAction intent="cancel" />
+        </div>}
       </div>
     </details>}
   </div>;

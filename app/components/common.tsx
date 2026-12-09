@@ -73,7 +73,9 @@ export function PageTitle({ title, children }: { title: string; children?: React
   return <header className="page-title"><h1>{title}</h1>{children && <div className="actions">{children}</div>}</header>;
 }
 
-export function ShareLink({ label, url, primaryCopy = false }: { label: string; url: string; primaryCopy?: boolean }) {
+export function ShareLink({ label, url, primaryCopy = false, shareTitle, shareText }: {
+  label: string; url: string; primaryCopy?: boolean; shareTitle?: string; shareText?: string;
+}) {
   const input = useRef<HTMLInputElement>(null);
   const copyButton = useRef<HTMLButtonElement>(null);
   const [message, setMessage] = useState("");
@@ -81,18 +83,18 @@ export function ShareLink({ label, url, primaryCopy = false }: { label: string; 
   const share = async () => {
     try {
       if (navigator.share) {
-        await navigator.share({ url, title: "ShibaLab Schedule" });
+        await navigator.share({ url, title: shareTitle ?? "ShibaLab Schedule", ...(shareText ? { text: shareText } : {}) });
         return;
       }
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
     }
-    await copy();
+    await copy(shareText ? `${shareText}\n${url}` : url, shareText ? "案内文をコピーしました。" : "リンクをコピーしました。");
   };
-  const copy = async () => {
+  const copy = async (content = url, success = "リンクをコピーしました。") => {
     try {
-      await navigator.clipboard.writeText(url);
-      setMessage("リンクをコピーしました。");
+      await navigator.clipboard.writeText(content);
+      setMessage(success);
     } catch {
       input.current?.focus();
       input.current?.select();
@@ -102,7 +104,8 @@ export function ShareLink({ label, url, primaryCopy = false }: { label: string; 
   return <div className="share-box">
     <label>{label}<input ref={input} readOnly value={url} onFocus={event => event.currentTarget.select()} /></label>
     <div className="actions">
-      <button ref={copyButton} type="button" className={`button ${primaryCopy ? "primary" : "secondary"}`} onClick={copy}>{primaryCopy ? "リンクをコピー" : "コピー"}</button>
+      <button ref={copyButton} type="button" className={`button ${primaryCopy ? "primary" : "secondary"}`} onClick={() => copy()}>{primaryCopy ? "リンクをコピー" : "コピー"}</button>
+      {shareText && <button type="button" className="button secondary" onClick={() => copy(`${shareText}\n${url}`, "案内文をコピーしました。")}>案内文をコピー</button>}
       <button type="button" className="button secondary" onClick={share}>共有</button>
     </div>
     <div role="status">{message}</div>
