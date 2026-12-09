@@ -1,6 +1,6 @@
 import { CalendarRange, ChevronDown, ChevronLeft, ChevronRight, List, ListChecks, Plus, SlidersHorizontal } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { Form, Link, useLocation } from "react-router";
+import { Form, Link, useLocation, useSubmit } from "react-router";
 import type { Route } from "./+types/calendar";
 import { membership } from "../lib/access.server";
 import { calendarWindow } from "../lib/calendar.server";
@@ -91,7 +91,20 @@ function NativeMonth({ selected, today, entries, toDay }: {
   </div>;
 }
 
-function AddMenu({ base, selected }: { base: string; selected: string }) {
+function entryTimeText(item: MonthEntry, isList: boolean) {
+  if (item.allDay) {
+    if (!isList) return "終日";
+    const lastDay = item.end ? dateKey(localDate(item.end).minus({ days: 1 })) : item.start;
+    return lastDay > item.start ? `${formatDate(item.start)}〜${formatDate(lastDay)}` : formatDate(item.start);
+  }
+  const startDay = dateKey(instant(item.start));
+  const startTime = formatTime(item.start);
+  const endTime = item.end ? formatTime(item.end) : "";
+  const range = endTime && endTime !== startTime ? `${startTime}〜${endTime}` : startTime;
+  return isList ? `${formatDate(startDay)} ${range}` : range;
+}
+
+function AddMenu({ base, selected, back }: { base: string; selected: string; back: string }) {
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const summaryRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -120,17 +133,17 @@ function AddMenu({ base, selected }: { base: string; selected: string }) {
       document.removeEventListener("keydown", onKeyDown);
     };
   }, []);
-  const dateParam = `?${new URLSearchParams({ date: selected })}`;
+  const params = `?${new URLSearchParams({ date: selected, back })}`;
   return <details ref={detailsRef} className="add-menu">
     <summary ref={summaryRef} className="button primary">
       <Plus size={17} aria-hidden="true" />追加<ChevronDown size={15} aria-hidden="true" className="add-menu-caret" />
     </summary>
     <nav className="add-menu-panel" aria-label="追加する項目">
-      <Link to={`${base}/polls/new${dateParam}`} onClick={() => { if (detailsRef.current) detailsRef.current.open = false; }}>
+      <Link to={`${base}/polls/new${params}`} onClick={() => { if (detailsRef.current) detailsRef.current.open = false; }}>
         <ListChecks size={18} aria-hidden="true" />
         <span><strong>日程調整を作成</strong><small>候補日を出して回答を集める</small></span>
       </Link>
-      <Link to={`${base}/events/new${dateParam}`} onClick={() => { if (detailsRef.current) detailsRef.current.open = false; }}>
+      <Link to={`${base}/events/new${params}`} onClick={() => { if (detailsRef.current) detailsRef.current.open = false; }}>
         <CalendarRange size={18} aria-hidden="true" />
         <span><strong>イベントを登録</strong><small>展示や会期をカレンダーに載せる</small></span>
       </Link>
@@ -142,6 +155,7 @@ export default function Calendar({ loaderData }: Route.ComponentProps) {
   const { snapshot, circleId, selected, today, filters, view } = loaderData;
   const [large, setLarge] = useState(false);
   const { pathname, search } = useLocation();
+  const submit = useSubmit();
   const locationKey = `${pathname}${search}`;
   const [syncedLocation, setSyncedLocation] = useState(locationKey);
   const [selectedKinds, setSelectedKinds] = useState<CalendarType[]>(filters);
@@ -187,16 +201,17 @@ export default function Calendar({ loaderData }: Route.ComponentProps) {
         </div>
       </div>
       <div className="calendar-header-right">
-        <button type="button" className="icon-button ghost-button filter-toggle" aria-expanded={filterOpen}
+        <button type="button" className="button ghost-button compact-button filter-toggle" aria-expanded={filterOpen}
           aria-label={isFiltered ? `絞り込み（${filters.length}/${categories.length}）` : "絞り込み"}
           data-active={isFiltered || undefined} onClick={() => setFilterOpen(open => !open)}>
-          <SlidersHorizontal size={17} aria-hidden="true" />
+          <SlidersHorizontal size={16} aria-hidden="true" />
+          <span>{isFiltered ? `絞り込み (${filters.length})` : "絞り込み"}</span>
         </button>
         <nav className="view-toggle" aria-label="表示形式">
           <Link to={to(selected, "month")} aria-current={view === "month" ? "true" : undefined}>月</Link>
           <Link to={to(selected, "list")} aria-current={view === "list" ? "true" : undefined}><List size={16} aria-hidden="true" /><span>一覧</span></Link>
         </nav>
-        <AddMenu base={base} selected={selected} />
+        <AddMenu base={base} selected={selected} back={back} />
       </div>
     </header>
     <Form method="get" className="calendar-filter" data-open={filterOpen || undefined} onSubmit={() => setFilterOpen(false)}>
@@ -205,13 +220,20 @@ export default function Calendar({ loaderData }: Route.ComponentProps) {
         {categories.map(type => <label key={type} className="filter-chip">
           <input type="checkbox" name="kind" value={type} checked={selectedKinds.includes(type)}
             onChange={event => {
-              const { checked } = event.currentTarget;
-              setSelectedKinds(current => checked ? categories.filter(item => item === type || current.includes(item))
-                : current.filter(item => item !== type));
+              const { checked, form } = event.currentTarget;
+              const next = checked ? categories.filter(item => item === type || selectedKinds.includes(item))
+                : selectedKinds.filter(item => item !== type);
+              setSelectedKinds(next);
+              if (form) {
+                const params = new URLSearchParams({ date: selected, view, filter: "1" });
+                for (const kind of next) params.append("kind", kind);
+                void submit(params, { method: "get", replace: true });
+              }
             }} />
           <span className={`legend-dot cal-${type}`} aria-hidden="true" /><span>{legend[type]}</span>
         </label>)}
-      </fieldset><button className="button secondary compact-button" type="submit">適用</button>
+      </fieldset>
+      <noscript><button className="button secondary compact-button" type="submit">適用</button></noscript>
     </Form>
     <div className={view === "list" ? "calendar-layout list-only" : "calendar-layout"}>
       {view === "month" && <section className="calendar-panel" aria-label={`${monthTitle}のカレンダー`}>
@@ -221,11 +243,15 @@ export default function Calendar({ loaderData }: Route.ComponentProps) {
         <div className="section-heading"><h2>{view === "list" ? `${monthTitle}の予定` : formatDate(selected)}</h2><span className="muted">{shown.length}件</span></div>
         {shown.length ? <ul className="item-list">
           {shown.map(item => <li key={item.id}>
-            <Link to={`${item.href}?${new URLSearchParams({ back })}`}>
-              <span className={`tag cal-${item.type}`}>{legend[item.type]}</span>
-              <strong>{item.title}</strong>
-              <span className="muted">{item.allDay ? view === "list" ? formatDate(item.start) : "終日" :
-                `${view === "list" ? `${formatDate(dateKey(instant(item.start)))} ` : ""}${formatTime(item.start)}`}</span>
+            <Link to={`${item.href}?${new URLSearchParams({ back })}`} className="row-link">
+              <div className="row-body">
+                <div className="row-meta">
+                  <span className={`tag cal-${item.type}`}>{legend[item.type]}</span>
+                  <span className="muted">{entryTimeText(item, view === "list")}</span>
+                </div>
+                <strong>{item.title}</strong>
+              </div>
+              <ChevronRight size={16} aria-hidden="true" className="row-chevron" />
             </Link>
           </li>)}
         </ul> : <p className="empty">予定はありません。</p>}

@@ -73,8 +73,8 @@ export function PageTitle({ title, children }: { title: string; children?: React
   return <header className="page-title"><h1>{title}</h1>{children && <div className="actions">{children}</div>}</header>;
 }
 
-export function ShareLink({ label, url, primaryCopy = false, shareTitle, shareText }: {
-  label: string; url: string; primaryCopy?: boolean; shareTitle?: string; shareText?: string;
+export function ShareLink({ label, url, primaryCopy = false, shareTitle, shareText, hint }: {
+  label: string; url: string; primaryCopy?: boolean; shareTitle?: string; shareText?: string; hint?: string;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const copyButton = useRef<HTMLButtonElement>(null);
@@ -102,11 +102,12 @@ export function ShareLink({ label, url, primaryCopy = false, shareTitle, shareTe
     }
   };
   return <div className="share-box">
-    <label>{label}<input ref={input} readOnly value={url} onFocus={event => event.currentTarget.select()} /></label>
+    <label className="field-label"><span className="label-text">{label}</span><input ref={input} readOnly value={url} onFocus={event => event.currentTarget.select()} /></label>
     <div className="actions">
       <button ref={copyButton} type="button" className={`button ${primaryCopy ? "primary" : "secondary"}`} onClick={() => copy()}>{primaryCopy ? "リンクをコピー" : "コピー"}</button>
       <button type="button" className="button secondary" onClick={share}>共有</button>
     </div>
+    {hint && <p className="field-hint share-hint">{hint}</p>}
     <div role="status">{message}</div>
   </div>;
 }

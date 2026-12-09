@@ -157,7 +157,7 @@ export default function Guest({ loaderData: { poll, sitekey, saved, editing }, a
   return <PublicPage><section className="public-card guest-card">
     <h1>{poll.title}</h1>
     {poll.description && <p className="prose-text">{poll.description}</p>}
-    <p className="muted">回答締切 <time dateTime={poll.deadline}>{formatInstant(poll.deadline)}</time>（日本時間）</p>
+    <p className="muted">回答締切 <time dateTime={poll.deadline}>{formatInstant(poll.deadline)}</time><span className="tz-note">（日本時間）</span></p>
     <Feedback message={actionData?.error} />
     {poll.name && !showForm && <section className="feedback success stack compact">
       <h2 ref={confirmation} tabIndex={-1}>{saved ? "回答を送信しました" : "回答済み"}</h2>
@@ -166,7 +166,11 @@ export default function Guest({ loaderData: { poll, sitekey, saved, editing }, a
     </section>}
     {showForm && sitekey && <Form method="post" reloadDocument className="stack guest-form" onChange={updateProgress} onSubmit={checkVerification}>
       {poll.name && <h2>回答を編集</h2>}
-      <label>名前<input name="name" autoComplete="name" required maxLength={80} defaultValue={actionData?.name ?? poll.name ?? ""} /></label>
+      <label className="field-label">
+        <span className="label-text">名前<span className="req-mark" aria-hidden="true">*</span></span>
+        <input name="name" autoComplete="name" required maxLength={80} placeholder="例：山田" defaultValue={actionData?.name ?? poll.name ?? ""} />
+      </label>
+      <p className="field-hint">参加できる候補を1件以上選んでください。</p>
       <VotingFields slots={poll.slots} votes={votes} groupByDay />
       <div ref={verification} tabIndex={-1} className="guest-verification">
         {verificationNeeded && <p role="status">本人確認が完了すると、回答を送信できます。</p>}

@@ -1,4 +1,4 @@
-import { Plus } from "lucide-react";
+import { Check, ChevronRight, ExternalLink, Plus } from "lucide-react";
 import { useState } from "react";
 import { data, Link, redirect } from "react-router";
 import type { Route } from "./+types/events";
@@ -50,10 +50,12 @@ export async function action({ context, params }: Route.ActionArgs) {
 function EventEditor({ item, initialDate, back, error }: { item?: CalendarEvent; initialDate: string; back: string; error?: string }) {
   const initialStart = item?.starts_on ?? initialDate;
   const initialEnd = item ? dateKey(localDate(item.ends_before).minus({ days: 1 })) : initialDate;
+  const [kind, setKind] = useState<"exhibition" | "other">(item?.kind ?? "exhibition");
   const [startsOn, setStartsOn] = useState(initialStart);
   const [endsOn, setEndsOn] = useState(initialEnd);
   const hasHours = Boolean(item?.opens_at || item?.closes_at || item?.hours || item?.closed_weekdays.length || item?.closed_days);
   const hasExtra = Boolean(item?.price || item?.reservation || item?.deadline);
+  const isExhibition = kind === "exhibition";
 
   function handleStartChange(next: string) {
     setStartsOn(prev => {
@@ -62,9 +64,9 @@ function EventEditor({ item, initialDate, back, error }: { item?: CalendarEvent;
     });
   }
 
-  return <div className="workspace-page stack narrow-page">
-    <PageTitle title={item ? "イベント編集" : "イベント登録"}><Link to={back} className="button secondary">戻る</Link></PageTitle>
-    <Form method="post" className="panel stack form-panel">
+  return <div className="workspace-page stack narrow-page editor-page">
+    <PageTitle title={item ? "イベント編集" : "イベント登録"}><Link to={back} className="button secondary compact-button">キャンセル</Link></PageTitle>
+    <Form method="post" className="panel stack form-panel editor-form">
       <Feedback message={error} />
       <div className="stack compact">
         <label className="field-label">
@@ -74,13 +76,13 @@ function EventEditor({ item, initialDate, back, error }: { item?: CalendarEvent;
         <fieldset className="segment-field">
           <legend>種類</legend>
           <div className="segment-group">
-            <label><input type="radio" name="kind" value="exhibition" defaultChecked={(item?.kind ?? "exhibition") === "exhibition"} /><span>展示</span></label>
-            <label><input type="radio" name="kind" value="other" defaultChecked={item?.kind === "other"} /><span>その他</span></label>
+            <label><input type="radio" name="kind" value="exhibition" checked={isExhibition} onChange={() => setKind("exhibition")} /><span>展示</span></label>
+            <label><input type="radio" name="kind" value="other" checked={!isExhibition} onChange={() => setKind("other")} /><span>その他</span></label>
           </div>
         </fieldset>
         <div className="form-columns">
-          <DateField name="starts_on" label="会期の開始" required value={startsOn} onChange={handleStartChange} />
-          <DateField name="ends_on" label="会期の最終日" required value={endsOn} onChange={setEndsOn} />
+          <DateField name="starts_on" label={isExhibition ? "会期の開始" : "開始日"} required value={startsOn} onChange={handleStartChange} />
+          <DateField name="ends_on" label={isExhibition ? "会期の最終日" : "最終日"} required value={endsOn} onChange={setEndsOn} />
         </div>
         <div className="form-columns">
           <label className="field-label"><span className="label-text">会場</span>
@@ -94,7 +96,7 @@ function EventEditor({ item, initialDate, back, error }: { item?: CalendarEvent;
       </div>
 
       <details className="disclosure" open={hasHours || Boolean(error) || undefined}>
-        <summary>営業時間・休館日</summary>
+        <summary>{isExhibition ? "営業時間・休館日" : "開催時間・休み"}</summary>
         <div className="disclosure-body stack compact">
           <div className="form-columns">
             <TimeField name="opens_at" label="開場時刻" defaultValue={item?.opens_at?.slice(0, 5)} />
@@ -133,9 +135,11 @@ function EventEditor({ item, initialDate, back, error }: { item?: CalendarEvent;
         </div>
       </details>
 
-      <div className="actions">
-        <button className="button primary" type="submit">保存</button>
-        <Link to={back} className="button secondary">キャンセル</Link>
+      <div className="editor-dock">
+        <span className="muted">{item ? "変更内容を保存" : "カレンダーに追加されます"}</span>
+        <div className="actions">
+          <button className="button primary" type="submit">保存</button>
+        </div>
       </div>
     </Form>
   </div>;
@@ -143,13 +147,20 @@ function EventEditor({ item, initialDate, back, error }: { item?: CalendarEvent;
 
 export default function Events({ loaderData: { base, events, item, edit, initialDate, back }, actionData }: Route.ComponentProps) {
   if (edit) return <EventEditor key={item?.id ?? "new"} item={item} initialDate={initialDate} back={item ? `${base}/events/${item.id}` : back} error={actionData?.error} />;
-  if (!item) return <div className="workspace-page stack">
+  if (!item) return <div className="workspace-page stack narrow-page">
     <PageTitle title="イベント"><Link to={`${base}/events/new`} className="button primary"><Plus size={17} aria-hidden="true" />イベント登録</Link></PageTitle>
     <section className="panel"><ul className="item-list full-list">{events.map(event => <li key={event.id}>
-      <Link to={`${base}/events/${event.id}`}>
-        <span className="tag cal-event">{event.kind === "exhibition" ? "展示" : "イベント"}</span>
-        <strong>{event.title}</strong><span className="muted">{eventWindowText(event)}{event.venue && ` · ${event.venue}`}
-          {!!event.interest_count && ` · 興味あり ${event.interest_count}人`}</span>
+      <Link to={`${base}/events/${event.id}`} className="row-link">
+        <div className="row-body">
+          <div className="row-meta">
+            <span className="tag cal-event">{event.kind === "exhibition" ? "展示" : "イベント"}</span>
+            <span className="muted">{eventWindowText(event)}</span>
+            {!!event.interest_count && <span className="muted">· 興味あり {event.interest_count}人</span>}
+          </div>
+          <strong>{event.title}</strong>
+          {event.venue && <span className="muted row-sub">{event.venue}</span>}
+        </div>
+        <ChevronRight size={16} aria-hidden="true" className="row-chevron" />
       </Link>
     </li>)}</ul>{!events.length && <p className="empty">イベントはありません。</p>}</section>
   </div>;
@@ -161,17 +172,19 @@ export default function Events({ loaderData: { base, events, item, edit, initial
     ["興味あり", `${item.interest_count ?? 0}人`],
   ];
   return <div className="workspace-page stack narrow-page">
-    <PageTitle title={item.title}><Link className="button secondary" to={back}>戻る</Link>
-      {item.can_manage && <Link className="button secondary" to="?edit=1">編集</Link>}</PageTitle>
+    <PageTitle title={item.title}><Link className="button secondary compact-button" to={back}>戻る</Link>
+      {item.can_manage && <Link className="button secondary compact-button" to={`?${new URLSearchParams({ edit: "1", ...(back !== `${base}/events` ? { back } : {}) })}`}>編集</Link>}</PageTitle>
     <section className="panel stack form-panel">
       <dl className="detail-list">{details.filter(([, value]) => value).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
-        {item.source_url && <div><dt>出典</dt><dd><a href={item.source_url} target="_blank" rel="noreferrer">公式情報を開く</a></dd></div>}
+        {item.source_url && <div><dt>出典</dt><dd><a className="inline-ext-link" href={item.source_url} target="_blank" rel="noreferrer">公式情報を開く<ExternalLink size={14} aria-hidden="true" /></a></dd></div>}
       </dl>
       <Feedback message={actionData?.error} />
       <StatusMessage message={actionData && "saved" in actionData ? actionData.saved : undefined} />
       <div className="actions">
         <Form method="post"><input type="hidden" name="intent" value="interest" /><input type="hidden" name="interested" value={item.interested ? "0" : "1"} />
-          <button className="button secondary" aria-pressed={item.interested} type="submit">興味あり</button>
+          <button className="button secondary" aria-pressed={item.interested} type="submit">
+            {item.interested && <Check size={15} aria-hidden="true" />}興味あり
+          </button>
         </Form>
         <Link className="button primary" to={`${base}/polls/new?event=${item.id}`}>訪問の日程を調整</Link>
       </div>

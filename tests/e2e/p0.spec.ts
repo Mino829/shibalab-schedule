@@ -168,7 +168,8 @@ test("approves an invited member and takes a 30-candidate guest poll through ICS
   await page.getByLabel("候補数の上限").fill("30");
   await page.getByRole("button", { name: "候補一覧を作る" }).click();
   await expect(page.getByText("30件の候補を作成しました。")).toBeFocused();
-  await page.getByRole("button", { name: "回答締切を確認する" }).click();
+  await expect(page.getByRole("heading", { name: "回答締切", exact: true })).toBeHidden();
+  await page.locator(".editor-dock").getByRole("button", { name: "変更" }).click();
   await expect(page.getByRole("heading", { name: "回答締切", exact: true })).toBeFocused();
   await expect(page.locator(".candidate-row")).toHaveCount(30);
   const [deadlineDay, deadlineTime] = deadline.split("T");
@@ -248,7 +249,8 @@ test("approves an invited member and takes a 30-candidate guest poll through ICS
     await expect(first.getByRole("radio", { name: "参加可" })).toBeChecked();
     await expect(guestPage.locator('input[name="cf-turnstile-response"]')).toHaveValue("XXXX.DUMMY.TOKEN.XXXX");
     await first.getByRole("radio", { name: "未定" }).check();
-    await last.getByRole("radio", { name: "未回答" }).check();
+    await last.getByRole("radio", { name: "選択を解除" }).check();
+    await expect(last.getByRole("radio", { name: "選択を解除" })).toBeChecked();
     await expect(guestPage.getByRole("status")).toHaveText("30件中1件入力");
     await guestPage.getByRole("button", { name: "回答を更新" }).click();
     await expect(guestPage.getByText("30件中1件回答済み")).toBeVisible();
@@ -285,6 +287,7 @@ test("approves an invited member and takes a 30-candidate guest poll through ICS
   const originalCalendar = await response.text();
   expect(originalCalendar).toMatch(/UID:[a-f0-9-]+@127\.0\.0\.1[\s\S]*SUMMARY:学内展示/);
   const uid = originalCalendar.match(/^UID:[^\r\n]+/m)![0];
+  await page.getByText("確定予定を変更・中止", { exact: true }).click();
   await page.getByRole("group", { name: "開始", exact: true }).getByLabel("時刻").fill("11:00");
   await page.getByRole("group", { name: "終了", exact: true }).getByLabel("時刻").fill("12:00");
   await page.getByRole("button", { name: "日時を変更" }).click();
@@ -309,6 +312,7 @@ test("approves an invited member and takes a 30-candidate guest poll through ICS
   expect((await page.request.get(guestURL)).status()).toBe(404);
 
   await page.goto(activityURL);
+  await page.getByText("確定予定を変更・中止", { exact: true }).click();
   await page.getByRole("button", { name: "予定を中止", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "キャンセル" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -437,7 +441,6 @@ test("renders desktop month calendar in JST without off-by-one dates and keeps f
 
   const deadlineFilter = page.getByRole("checkbox", { name: "締切" });
   await deadlineFilter.uncheck();
-  await page.getByRole("button", { name: "適用" }).click();
   await expect(page).toHaveURL(/filter=1/);
   await expect(deadlineFilter).not.toBeChecked();
   await page.getByRole("link", { name: "カレンダー", exact: true }).click();

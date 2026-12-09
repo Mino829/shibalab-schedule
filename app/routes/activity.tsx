@@ -51,13 +51,17 @@ export default function Activity({ loaderData: { item, base, back }, actionData 
   const notGoing = attendees.filter(member => member.attendance === "not_going");
   const unanswered = attendees.filter(member => member.attendance === null);
   return <div className="workspace-page stack narrow-page">
-    <PageTitle title={item.title}><Link to={back} className="button secondary">カレンダーへ</Link></PageTitle>
+    <PageTitle title={item.title}><Link to={back} className="button secondary compact-button">カレンダーへ</Link></PageTitle>
     <Feedback message={actionData?.error} />
     <StatusMessage message={actionData && "saved" in actionData ? actionData.saved : undefined} />
-    <section className="panel form-panel stack">
-      <span className={`tag cal-${item.cancelled_at ? "deadline" : "activity"}`}>{item.cancelled_at ? "中止" : "確定予定"}</span>
-      <dl className="detail-list"><div><dt>日時</dt><dd>{formatSlot(item)}（日本時間）</dd></div>
-        {item.venue && <div><dt>会場</dt><dd>{item.venue}</dd></div>}</dl>
+    <section className="panel form-panel stack compact">
+      <div className="actions">
+        <span className={`tag cal-${item.cancelled_at ? "deadline" : "activity"}`}>{item.cancelled_at ? "中止" : "確定予定"}</span>
+      </div>
+      <dl className="detail-list">
+        <div><dt>日時</dt><dd>{formatSlot(item)}<span className="tz-note">（日本時間）</span></dd></div>
+        {item.venue && <div><dt>会場</dt><dd>{item.venue}</dd></div>}
+      </dl>
       <div className="actions">
         {!item.cancelled_at && <a className="button primary" href={googleCalendarUrl(item)} rel="noreferrer" target="_blank">Google Calendar に追加</a>}
         <a className="button secondary" href={`${base}/activities/${item.id}/calendar.ics`}>ICS を出力</a>
@@ -76,18 +80,23 @@ export default function Activity({ loaderData: { item, base, back }, actionData 
         <AttendeeGroup label="未回答" members={unanswered} />
       </dl>
     </section>
-    {item.can_manage && !item.cancelled_at && <section className="panel form-panel stack compact"><h2>確定予定の変更</h2>
-      <Form method="post" className="stack"><div className="form-columns">
-        <DateTimeFields name="starts_at" label="開始" defaultValue={timeInput(item.starts_at)} required />
-        <DateTimeFields name="ends_at" label="終了" defaultValue={timeInput(item.ends_at)} required />
-      </div><div className="actions">
-        <button type="submit" className="button secondary" name="intent" value="move">日時を変更</button>
-      </div></Form>
-      <div className="actions">
-        <ConfirmDialog trigger="予定を中止" title="この予定を中止しますか？" confirm="中止する" triggerClassName="button text-button">
-          <input type="hidden" name="intent" value="cancel" />
-        </ConfirmDialog>
+    {item.can_manage && !item.cancelled_at && <details className="panel disclosure manage-disclosure" open={Boolean(actionData?.error) || undefined}>
+      <summary>確定予定を変更・中止</summary>
+      <div className="disclosure-body stack">
+        <Form method="post" className="stack compact"><div className="form-columns">
+          <DateTimeFields name="starts_at" label="開始" defaultValue={timeInput(item.starts_at)} required />
+          <DateTimeFields name="ends_at" label="終了" defaultValue={timeInput(item.ends_at)} required />
+        </div><div className="actions">
+          <button type="submit" className="button secondary" name="intent" value="move">日時を変更</button>
+        </div></Form>
+        <div className="danger-zone">
+          <ConfirmDialog trigger="予定を中止" title="この予定を中止しますか？" confirm="中止する"
+            description="中止した予定はカレンダーから外れ、元に戻せません。"
+            triggerClassName="button danger" confirmClassName="button danger">
+            <input type="hidden" name="intent" value="cancel" />
+          </ConfirmDialog>
+        </div>
       </div>
-    </section>}
+    </details>}
   </div>;
 }

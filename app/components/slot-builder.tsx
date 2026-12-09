@@ -152,10 +152,11 @@ export function SlotCalendarPicker({
             className={`pick-day${isPast ? " past" : ""}${blocked ? " blocked" : ""}`}
             onClick={() => handleDayTap(key)}>
             <span>{day.day}</span>
-            {daySlots.length > 0 && <span className="pick-day-badge" aria-hidden="true">{daySlots.length > 1 ? daySlots.length : "·"}</span>}
+            {daySlots.length > 1 && <span className="pick-day-badge" aria-hidden="true">{daySlots.length}</span>}
           </button>;
         })}
       </div>
+      <p className="field-hint pick-hint">日付をタップして候補に追加・解除</p>
     </div>
   </div>;
 }

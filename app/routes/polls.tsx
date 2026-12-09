@@ -1,4 +1,4 @@
-import { Check, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { Check, ChevronRight, Pencil, Plus, RotateCcw, Trash2, X } from "lucide-react";
 import { DateTime } from "luxon";
 import { useEffect, useRef, useState } from "react";
 import { data, Link, redirect } from "react-router";
@@ -149,17 +149,17 @@ export async function action({ context, params }: Route.ActionArgs) {
 }
 
 const confirmations = {
-  finalize: { label: "この候補で確定", prompt: "この候補で日程を確定しますか？", confirm: "確定する", style: "button secondary" },
-  close: { label: "回答を締め切る", prompt: "回答受付を締め切りますか？", confirm: "締め切る", style: "button secondary" },
-  unshare: { label: "公開停止", prompt: "ゲスト用リンクの公開を停止しますか？", confirm: "公開停止する", style: "button secondary" },
-  cancel: { label: "調整を中止", prompt: "この日程調整を中止しますか？", confirm: "中止する", style: "button text-button" },
-  invalidate_guest: { label: "ゲスト回答を無効にする", prompt: "このゲスト回答を無効にしますか？", confirm: "無効にする", style: "button text-button" },
-  share: { label: "リンクを再発行", prompt: "ゲスト用リンクを再発行しますか？", confirm: "再発行する", style: "button secondary" },
+  finalize: { label: "この候補で確定", prompt: "この候補で日程を確定しますか？", confirm: "確定する", style: "button secondary", confirmStyle: "button primary" },
+  close: { label: "回答を締め切る", prompt: "回答受付を締め切りますか？", confirm: "締め切る", style: "button secondary", confirmStyle: "button primary" },
+  unshare: { label: "公開停止", prompt: "ゲスト用リンクの公開を停止しますか？", confirm: "公開停止する", style: "button secondary", confirmStyle: "button danger" },
+  cancel: { label: "調整を中止", prompt: "この日程調整を中止しますか？", confirm: "中止する", style: "button text-button danger-text", confirmStyle: "button danger" },
+  invalidate_guest: { label: "ゲスト回答を無効にする", prompt: "このゲスト回答を無効にしますか？", confirm: "無効にする", style: "button text-button danger-text", confirmStyle: "button danger" },
+  share: { label: "リンクを再発行", prompt: "ゲスト用リンクを再発行しますか？", confirm: "再発行する", style: "button secondary", confirmStyle: "button primary" },
 } as const;
 
 function ConfirmPollAction({ intent, value, description }: { intent: keyof typeof confirmations; value?: string; description?: string }) {
-  const { label, prompt, confirm, style } = confirmations[intent];
-  return <ConfirmDialog trigger={label} title={prompt} confirm={confirm} description={description} triggerClassName={style}>
+  const { label, prompt, confirm, style, confirmStyle } = confirmations[intent];
+  return <ConfirmDialog trigger={label} title={prompt} confirm={confirm} description={description} triggerClassName={style} confirmClassName={confirmStyle}>
     <input type="hidden" name="intent" value={intent} />
     {value && <input type="hidden" name="value" value={value} />}
   </ConfirmDialog>;
@@ -227,8 +227,8 @@ function pollShareMessage(poll: PollDetail) {
   ].filter(Boolean).join("\n");
 }
 
-function Editor({ poll, events, event, today, initialDate, base, result }: {
-  poll: PollDetail | null; events: CalendarEvent[]; event: string; today: string; initialDate: string; base: string; result?: PollAction;
+function Editor({ poll, events, event, today, initialDate, base, back, result }: {
+  poll: PollDetail | null; events: CalendarEvent[]; event: string; today: string; initialDate: string; base: string; back: string; result?: PollAction;
 }) {
   const isEditingExisting = poll !== null;
   const previous = result?.rows?.length ? result.rows : poll?.slots ?? [];
@@ -265,6 +265,7 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
 
   const [statusMessage, setStatusMessage] = useState(() =>
     result?.generating && result.rows?.length ? `${result.rows.length}件の候補を作成しました。` : "");
+  const [statusVisible, setStatusVisible] = useState(() => Boolean(result?.generating && result.rows?.length));
   const [clientError, setClientError] = useState("");
   const statusRef = useRef<HTMLParagraphElement>(null);
   const deadlineHeading = useRef<HTMLHeadingElement>(null);
@@ -303,6 +304,7 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
     const match = rows.find(row => rowSignature(row) === targetSig);
     if (match) {
       removeRow(match.key);
+      setStatusVisible(false);
       setStatusMessage(`${formatDate(day)} ${start}〜${end} を削除しました。`);
       return;
     }
@@ -312,6 +314,7 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
     }
     const merged = [...rows, { key: nextKey.current++, day, start, end, endDay: "" }].sort(compareRows);
     setRows(merged);
+    setStatusVisible(false);
     setStatusMessage(`${formatDate(day)} ${start}〜${end} を追加しました。`);
     maybeAutoFillDeadline(merged);
   }
@@ -328,6 +331,7 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
       setRows(generatedRows);
       setEditingKeys([]);
       shouldFocusStatus.current = true;
+      setStatusVisible(true);
       setStatusMessage(message);
       maybeAutoFillDeadline(generatedRows);
       return;
@@ -348,6 +352,7 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
     const merged = [...rows, ...additions].sort(compareRows);
     setRows(merged);
     shouldFocusStatus.current = true;
+    setStatusVisible(true);
     setStatusMessage(`${additions.length}件の候補を追加しました。`);
     maybeAutoFillDeadline(merged);
   }
@@ -410,9 +415,9 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
   const removedCount = removedExisting.length;
   const answeredTotal = poll ? poll.member_answered + poll.guest_count : 0;
 
-  const candidateListSection = (!isEditingExisting && rows.length === 0) ? null : <div className="candidate-list-block stack compact">
+  const candidateListSection = <div className={`candidate-list-block stack compact${!isEditingExisting && rows.length === 0 ? " is-empty-desktop" : ""}`}>
     <div className="section-heading">
-      <h3 className="subheading">{isEditingExisting ? `保存済みの候補（${rows.length} / 30）` : `選択中の候補（${rows.length} / 30）`}</h3>
+      <h3 className="subheading">{isEditingExisting ? `保存済みの候補（${rows.length} / 30）` : "選択中の候補"}</h3>
       <div className="actions">
         {isEditingExisting && rows.length < 30 && <button type="button" className="button secondary compact-button" onClick={addManualRow}>
           <Plus aria-hidden="true" size={14} />手動で1件追加
@@ -421,12 +426,13 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
           setRows([]);
           setEditingKeys([]);
           setStatusMessage("");
+          setStatusVisible(false);
         }}>すべて削除</button>}
       </div>
     </div>
 
     {rows.length === 0 ? (
-      <p className="empty-box">候補がありません。下の「候補を追加する」から追加してください。</p>
+      <p className="empty-box">{isEditingExisting ? "候補がありません。下の「候補を追加する」から追加してください。" : "カレンダーの日付をタップするとここに候補が追加されます。"}</p>
     ) : (
       <div className="slot-list">
         {rows.map((row, index) => {
@@ -439,13 +445,13 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
               <input type="hidden" name={`${prefix}_end_time`} value={row.end} />
               <input type="hidden" name={`${prefix}_end_date`} value={row.endDay} />
               <div className="slot-summary-group">
-                <span className="slot-summary">
-                  <span className="slot-index">{index + 1}</span>
+                <span className="slot-index">{index + 1}</span>
+                <div className="slot-summary-text">
                   <strong>{formatRowSummary(row)}</strong>
-                </span>
-                {isEditingExisting && (row.tally
-                  ? <span className="slot-tally">○{row.tally.yes} △{row.tally.maybe} ×{row.tally.no}</span>
-                  : <span className="tag cal-activity">新規</span>)}
+                  {isEditingExisting && (row.tally
+                    ? <span className="slot-tally">○{row.tally.yes} △{row.tally.maybe} ×{row.tally.no}</span>
+                    : <span className="tag cal-activity">新規</span>)}
+                </div>
               </div>
               <span className="slot-actions">
                 <button type="button" className="button text-button compact-button" aria-label={`候補 ${index + 1}を編集`}
@@ -470,7 +476,7 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
               <div className="actions">
                 {isRowComplete(row) && <button type="button" className="button secondary compact-button"
                   onClick={() => toggleEditRow(row.key)}>完了</button>}
-                <button aria-label={`候補 ${index + 1}を削除`} className="button text-button compact-button" type="button"
+                <button aria-label={`候補 ${index + 1}を削除`} className="button text-button danger-text compact-button" type="button"
                   onClick={() => removeRow(row.key)}>削除</button>
               </div>
             </div>
@@ -535,9 +541,11 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
     </label>
   </div>;
 
-  return <div className="workspace-page stack narrow-page poll-editor-page">
+  const cancelHref = poll ? `${base}/polls/${poll.id}${back !== `${base}/polls` ? `?${new URLSearchParams({ back })}` : ""}` : back;
+
+  return <div className={`workspace-page stack poll-editor-page editor-page${isEditingExisting ? " narrow-page" : " poll-create-page"}`}>
     <PageTitle title={isEditingExisting ? "候補を編集" : "日程調整を作成"}>
-      <Link className="button secondary" to={`${base}/polls${poll ? `/${poll.id}` : ""}`}>キャンセル</Link>
+      <Link className="button secondary compact-button" to={cancelHref}>キャンセル</Link>
     </PageTitle>
     <Form method="post" className="panel stack form-panel editor-form">
       <Feedback message={clientError || result?.error} />
@@ -547,7 +555,7 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
       {isEditingExisting ? <>
         {answeredTotal > 0 && <p className="feedback">回答済み {answeredTotal}人：日時を変更・削除した候補の回答は集計から外れます。</p>}
 
-        {statusMessage && <p role="status" ref={statusRef} tabIndex={-1} className="feedback success">{statusMessage}</p>}
+        {statusMessage && <p role="status" ref={statusRef} tabIndex={-1} className={statusVisible ? "feedback success" : "sr-only"}>{statusMessage}</p>}
 
         {candidateListSection}
 
@@ -555,12 +563,12 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
           <summary>候補を追加する（カレンダー・条件から自動作成）</summary>
           <div className="disclosure-body stack">
             <SlotCalendarPicker today={today} initialDate={initialDate} activeEvent={activeEvent} rows={rows}
-              onToggleDaySlot={toggleDaySlot} onError={msg => { setClientError(msg); setStatusMessage(""); }} />
+              onToggleDaySlot={toggleDaySlot} onError={msg => { setClientError(msg); setStatusMessage(""); setStatusVisible(false); }} />
             <details className="disclosure compact-disclosure" open={Boolean(result?.generating) || undefined}>
               <summary>曜日・期間からまとめて作る</summary>
               <div className="disclosure-body">
                 <BatchSlotGenerator activeEvent={activeEvent} deadlineValue={deadlineTouched ? deadlineValue : ""} initialConditions={initialConditions}
-                  onGenerate={handleBatchGenerate} onError={msg => { setClientError(msg); setStatusMessage(""); }} />
+                  onGenerate={handleBatchGenerate} onError={msg => { setClientError(msg); setStatusMessage(""); setStatusVisible(false); }} />
               </div>
             </details>
           </div>
@@ -593,18 +601,13 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
             <span className="muted">{rows.length} / 30</span>
           </div>
 
-          <SlotCalendarPicker today={today} initialDate={initialDate} activeEvent={activeEvent} rows={rows}
-            onToggleDaySlot={toggleDaySlot} onError={msg => { setClientError(msg); setStatusMessage(""); }} />
+          <div className="poll-picker-grid">
+            <SlotCalendarPicker today={today} initialDate={initialDate} activeEvent={activeEvent} rows={rows}
+              onToggleDaySlot={toggleDaySlot} onError={msg => { setClientError(msg); setStatusMessage(""); setStatusVisible(false); }} />
+            {candidateListSection}
+          </div>
 
-          {statusMessage && <div className="section-heading">
-            <p role="status" ref={statusRef} tabIndex={-1} className="feedback success">{statusMessage}</p>
-            <button type="button" className="button secondary compact-button" onClick={() => {
-              setDeadlineOpen(true);
-              setTimeout(() => deadlineHeading.current?.focus(), 0);
-            }}>回答締切を確認する</button>
-          </div>}
-
-          {candidateListSection}
+          {statusMessage && <p role="status" ref={statusRef} tabIndex={-1} className={statusVisible ? "feedback success" : "sr-only"}>{statusMessage}</p>}
         </section>
 
         <details className="disclosure" open={Boolean(result?.generating || description || eventId) || undefined}>
@@ -620,7 +623,7 @@ function Editor({ poll, events, event, today, initialDate, base, result }: {
               <summary>曜日・期間からまとめて作る</summary>
               <div className="disclosure-body">
                 <BatchSlotGenerator activeEvent={activeEvent} deadlineValue={deadlineTouched ? deadlineValue : ""} initialConditions={initialConditions}
-                  onGenerate={handleBatchGenerate} onError={msg => { setClientError(msg); setStatusMessage(""); }} />
+                  onGenerate={handleBatchGenerate} onError={msg => { setClientError(msg); setStatusMessage(""); setStatusVisible(false); }} />
               </div>
             </details>
           </div>
@@ -672,7 +675,7 @@ function UnifiedPollSlotRow({ slot, vote, accepting, isBest, totalResponders, on
     <div className="poll-slot-top">
       <div className="poll-slot-title">
         <strong>{formatSlot(slot)}</strong>
-        {isBest && <span className="tag cal-activity">最多</span>}
+        {isBest && <span className="tag poll-best">最多</span>}
       </div>
       <div className="poll-slot-tally">
         <span className="tally-yes">○ {slot.yes}</span>
@@ -685,14 +688,14 @@ function UnifiedPollSlotRow({ slot, vote, accepting, isBest, totalResponders, on
     {accepting && <fieldset className="inline-vote">
       <legend className="sr-only">{formatSlot(slot)}の自分の回答</legend>
       <div className="vote-choices">
-        {choices.map(choice => <label className="vote-choice" key={choice.value}>
+        {choices.map(choice => <label className="vote-choice" data-choice={choice.value} key={choice.value}>
           <input name={`vote:${slot.id}`} type="radio" value={choice.value} defaultChecked={vote === choice.value}
             onChange={() => { setSelected(true); onVoteChange(); }} />
           <span><span className="choice-mark" aria-hidden="true">{choiceMarks[choice.value]}</span> {choice.label}</span>
         </label>)}
-        {(vote || selected) && <label className="vote-choice clear-vote">
+        {selected && <label className="vote-choice clear-vote">
           <input name={`vote:${slot.id}`} type="radio" value="" onChange={onVoteChange} />
-          <span>未回答</span>
+          <span><X size={13} aria-hidden="true" />選択を解除</span>
         </label>}
       </div>
     </fieldset>}
@@ -704,14 +707,20 @@ export default function Polls({ loaderData, actionData }: Route.ComponentProps) 
   const result = actionData as PollAction | undefined;
   const [votesDirty, setVotesDirty] = useState(false);
 
-  if (editing) return <Editor key={result?.revision ?? poll?.id ?? "new"} base={base} poll={poll} events={snapshot?.events ?? []}
+  if (editing) return <Editor key={result?.revision ?? poll?.id ?? "new"} base={base} back={back} poll={poll} events={snapshot?.events ?? []}
     event={event} today={today} initialDate={initialDate} result={result} />;
-  if (!poll) return <div className="workspace-page stack">
+  if (!poll) return <div className="workspace-page stack narrow-page">
     <PageTitle title="日程調整"><Link className="button primary" to={`${base}/polls/new`}><Plus size={17} aria-hidden="true" />日程調整を作成</Link></PageTitle>
     <section className="panel"><ul className="item-list full-list">
-      {snapshot?.polls.map(item => <li key={item.id}><Link to={`${base}/polls/${item.id}`}>
-        <span className={`tag cal-${item.state === "finalized" ? "activity" : "candidate"}`}>{item.statusLabel}</span>
-        <strong>{item.title}</strong><span className="muted">締切 {formatInstant(item.deadline)}</span>
+      {snapshot?.polls.map(item => <li key={item.id}><Link to={`${base}/polls/${item.id}`} className="row-link">
+        <div className="row-body">
+          <div className="row-meta">
+            <span className={`tag cal-${item.state === "finalized" ? "activity" : item.state === "cancelled" ? "deadline" : "candidate"}`}>{item.statusLabel}</span>
+            {item.state !== "finalized" && item.state !== "cancelled" && <span className="muted">締切 {formatInstant(item.deadline)}</span>}
+          </div>
+          <strong>{item.title}</strong>
+        </div>
+        <ChevronRight size={16} aria-hidden="true" className="row-chevron" />
       </Link></li>)}
     </ul>{!snapshot?.polls.length && <p className="empty">日程調整はありません。</p>}</section>
   </div>;
@@ -729,20 +738,21 @@ export default function Polls({ loaderData, actionData }: Route.ComponentProps) 
   return <div className="workspace-page stack narrow-page">
     <PageTitle title={poll.title}>
       <Link className="button secondary compact-button" to={back}>戻る</Link>
-      {poll.can_manage && (poll.state === "draft" || poll.state === "open") && <Link className="button secondary compact-button" to="?edit=1">候補を編集</Link>}
+      {poll.can_manage && (poll.state === "draft" || poll.state === "open") && <Link className="button secondary compact-button"
+        to={`?${new URLSearchParams({ edit: "1", ...(back !== `${base}/polls` ? { back } : {}) })}`}>候補を編集</Link>}
     </PageTitle>
     <Feedback message={result?.error} />
     <StatusMessage message={result?.saved} />
 
     <section className="panel form-panel stack compact">
       <div className="actions">
-        <span className="tag cal-candidate">{poll.state === "open" && !accepting ? "受付終了" : states[poll.state]}</span>
+        <span className={`tag cal-${poll.state === "finalized" ? "activity" : poll.state === "cancelled" ? "deadline" : "candidate"}`}>{poll.state === "open" && !accepting ? "受付終了" : states[poll.state]}</span>
         <span className="muted">締切 <time dateTime={poll.deadline}>{formatInstant(poll.deadline)}</time></span>
       </div>
       {poll.description && <p className="prose-text">{poll.description}</p>}
       <div className="poll-stats">
         <span>メンバー回答 <strong>{poll.member_answered} / {poll.member_total}</strong></span>
-        <span>ゲスト回答 <strong>{poll.guest_count}人</strong></span>
+        <span>ゲスト回答 <strong>{poll.guest_count}</strong>人</span>
       </div>
 
       {poll.can_manage && isDraft && <Form method="post">
@@ -755,16 +765,27 @@ export default function Polls({ loaderData, actionData }: Route.ComponentProps) 
         primaryCopy
         shareTitle={`${poll.title} の日程調整`}
         shareText={pollShareMessage(poll)}
+        hint="このリンクはこの画面でのみ表示されます。後で再発行すると前のリンクは使えなくなります。"
       />}
 
-      {canShare && !result?.link && !poll.has_share && <Form method="post" className="stack compact">
+      {canShare && !result?.link && !poll.has_share && <div className="stack compact">
         <p className="field-hint">登録不要で回答できるリンクを発行します（タイトル・締切はプレビュー表示）。</p>
-        <div><button className="button primary" type="submit" name="intent" value="share">ゲスト用リンクを作る</button></div>
-      </Form>}
+        <div className="actions">
+          <Form method="post">
+            <button className="button primary" type="submit" name="intent" value="share">ゲスト用リンクを作る</button>
+          </Form>
+          {canFinalize && <ConfirmPollAction intent="close" description="締め切ると回答受付を再開できず、候補の確定に進めます。" />}
+        </div>
+      </div>}
 
-      {canShare && !result?.link && poll.has_share && (
-        <p className="field-hint">ゲスト用リンクを公開中です。再発行や公開停止は下の「調整の管理」から行えます。</p>
-      )}
+      {canShare && !result?.link && poll.has_share && <div className="actions">
+        <span className="field-hint">ゲスト用リンク公開中（再発行・停止は下の「調整の管理」から）</span>
+        {canFinalize && <ConfirmPollAction intent="close" description="締め切ると回答受付を再開できず、候補の確定に進めます。" />}
+      </div>}
+
+      {canShare && result?.link && canFinalize && <div className="actions">
+        <ConfirmPollAction intent="close" description="締め切ると回答受付を再開できず、候補の確定に進めます。" />
+      </div>}
 
       {canFinalize && !accepting && <div><a className="button primary" href="#poll-results">候補を選んで確定</a></div>}
       {activityHref && <div><Link className="button primary" to={activityHref}>確定予定を表示</Link></div>}
@@ -821,8 +842,7 @@ export default function Polls({ loaderData, actionData }: Route.ComponentProps) 
           <span>{guest.name}</span><ConfirmPollAction intent="invalidate_guest" value={guest.id} description={guest.name} />
         </li>)}</ul>}
         {(isDraft || canFinalize) && <div className="actions">
-          {accepting && <ConfirmPollAction intent="close" description="締め切ると回答受付を再開できません。" />}
-          <ConfirmPollAction intent="cancel" />
+          <ConfirmPollAction intent="cancel" description="中止した日程調整は元に戻せません。" />
         </div>}
       </div>
     </details>}

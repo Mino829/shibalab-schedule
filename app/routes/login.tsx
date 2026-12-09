@@ -23,11 +23,12 @@ export async function action({ context }: Route.ActionArgs) {
 export default function Login({ loaderData }: Route.ComponentProps) {
   return <PublicPage><section className="public-card login-card">
     <h1>ログイン</h1>
+    <p className="muted">招待されたメンバー向けのサークル予定管理です。大学の Google アカウントでログインしてください。</p>
     {!loaderData.ready && <p className="feedback">大学 Google の接続設定が必要です。</p>}
     <Feedback message={loaderData.failed ? "大学 Google アカウントの認証を完了できませんでした。LINE・Discord 内ブラウザで開いている場合は、外部ブラウザで開き直してください。" : undefined} />
     <Form method="post" reloadDocument>
       <input type="hidden" name="next" value={loaderData.next} />
-      <button type="submit" className="button primary" disabled={!loaderData.ready}>Google でログイン</button>
+      <button type="submit" className="button primary login-submit" disabled={!loaderData.ready}>Google でログイン</button>
     </Form>
   </section></PublicPage>;
 }
