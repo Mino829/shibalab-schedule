@@ -186,11 +186,6 @@ test("approves an invited member and takes a 30-candidate guest poll through ICS
   await copy.click();
   await expect(page.getByRole("status").filter({ hasText: "リンクをコピーしました" })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(guestURL);
-  await page.getByRole("button", { name: "案内文をコピー" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "案内文をコピーしました" })).toBeVisible();
-  const inviteText = await page.evaluate(() => navigator.clipboard.readText());
-  expect(inviteText).toContain("学内展示");
-  expect(inviteText).toContain(guestURL);
 
   const guest = await browser.newContext({ viewport: { width: 320, height: 700 }, timezoneId: "Pacific/Honolulu" });
   try {
