@@ -5,6 +5,24 @@
 
 Cloudflare Workers + D1（SQLite）のフルマネージド構成で動作し、PC・スマートフォンの両方で快適に使えるモノクローム基調のシンプルな UI を目指して設計しています。
 
+## 画面イメージ
+
+> ※ 画面イメージは開発中のものです。デザインやレイアウトは今後変わる場合があります。
+
+### PC
+
+| カレンダー | 日程調整の作成 | 日程調整・集計と回答 |
+| :---: | :---: | :---: |
+| ![PC カレンダー](docs/screenshots/pc-calendar.png) | ![PC 日程調整の作成](docs/screenshots/pc-poll-new.png) | ![PC 日程調整の詳細](docs/screenshots/pc-poll-detail.png) |
+
+### スマートフォン
+
+| カレンダー | 日程調整の作成 | ゲスト回答（登録不要） |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/sp-calendar.png" alt="スマホ カレンダー" width="240" /> | <img src="docs/screenshots/sp-poll-new.png" alt="スマホ 日程調整の作成" width="240" /> | <img src="docs/screenshots/sp-guest.png" alt="スマホ ゲスト回答" width="240" /> |
+
+## システム構成
+
 ![ShibaLab Schedule システム構成図](docs/architecture-overview.png)
 
 ## 主な機能
