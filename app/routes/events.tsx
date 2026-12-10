@@ -150,7 +150,7 @@ export default function Events({ loaderData: { base, events, item, edit, initial
   if (!item) return <div className="workspace-page stack narrow-page">
     <PageTitle title="イベント"><Link to={`${base}/events/new`} className="button primary"><Plus size={17} aria-hidden="true" />イベント登録</Link></PageTitle>
     <section className="panel"><ul className="item-list full-list">{events.map(event => <li key={event.id}>
-      <Link to={`${base}/events/${event.id}`} className="row-link">
+      <Link to={`${base}/events/${event.id}`} className="row-link row-accent cal-event">
         <div className="row-body">
           <div className="row-meta">
             <span className="tag cal-event">{event.kind === "exhibition" ? "展示" : "イベント"}</span>

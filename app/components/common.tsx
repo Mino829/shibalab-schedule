@@ -1,4 +1,3 @@
-import { CalendarDays } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useNavigation } from "react-router";
@@ -6,7 +5,7 @@ import { Form } from "./form";
 
 export function Brand() {
   return <a className="brand" href="/" aria-label="ShibaLab Schedule トップ">
-    <span className="brand-icon"><CalendarDays size={21} aria-hidden="true" /></span>
+    <span className="brand-mark" aria-hidden="true" />
     <span>ShibaLab <strong>Schedule</strong></span>
   </a>;
 }

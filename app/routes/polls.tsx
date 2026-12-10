@@ -712,7 +712,7 @@ export default function Polls({ loaderData, actionData }: Route.ComponentProps) 
   if (!poll) return <div className="workspace-page stack narrow-page">
     <PageTitle title="日程調整"><Link className="button primary" to={`${base}/polls/new`}><Plus size={17} aria-hidden="true" />日程調整を作成</Link></PageTitle>
     <section className="panel"><ul className="item-list full-list">
-      {snapshot?.polls.map(item => <li key={item.id}><Link to={`${base}/polls/${item.id}`} className="row-link">
+      {snapshot?.polls.map(item => <li key={item.id}><Link to={`${base}/polls/${item.id}`} className={`row-link row-accent cal-${item.state === "finalized" ? "activity" : item.state === "cancelled" ? "deadline" : "candidate"}`}>
         <div className="row-body">
           <div className="row-meta">
             <span className={`tag cal-${item.state === "finalized" ? "activity" : item.state === "cancelled" ? "deadline" : "candidate"}`}>{item.statusLabel}</span>

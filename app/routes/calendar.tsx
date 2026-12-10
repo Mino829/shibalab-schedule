@@ -196,7 +196,7 @@ export default function Calendar({ loaderData }: Route.ComponentProps) {
         <h1>カレンダー</h1>
         <div className="month-nav">
           <Link className="icon-button ghost-button" to={to(dateKey(day.minus({ months: 1 })))} aria-label="前の月"><ChevronLeft size={18} /></Link>
-          <span className="month-label">{monthTitle}</span>
+          <span className="month-label"><span className="month-year">{day.toFormat("yyyy")}</span><strong>{day.toFormat("M月")}</strong></span>
           <Link className="icon-button ghost-button" to={to(dateKey(day.plus({ months: 1 })))} aria-label="次の月"><ChevronRight size={18} /></Link>
         </div>
       </div>
@@ -243,7 +243,7 @@ export default function Calendar({ loaderData }: Route.ComponentProps) {
         <div className="section-heading"><h2>{view === "list" ? `${monthTitle}の予定` : formatDate(selected)}</h2><span className="muted">{shown.length}件</span></div>
         {shown.length ? <ul className="item-list">
           {shown.map(item => <li key={item.id}>
-            <Link to={`${item.href}?${new URLSearchParams({ back })}`} className="row-link">
+            <Link to={`${item.href}?${new URLSearchParams({ back })}`} className={`row-link row-accent cal-${item.type}`}>
               <div className="row-body">
                 <div className="row-meta">
                   <span className={`tag cal-${item.type}`}>{legend[item.type]}</span>

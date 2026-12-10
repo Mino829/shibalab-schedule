@@ -18,7 +18,7 @@ export default function Circle({ loaderData: circle }: Route.ComponentProps) {
   ] as const;
   return <div className="workspace">
     <aside className="sidebar">
-      <div className="sidebar-header"><Brand /><p>{circle.name}</p></div>
+      <div className="sidebar-header"><Brand />{circle.name !== "ShibaLab" && <p>{circle.name}</p>}</div>
       <nav aria-label="メインナビゲーション">
         {items.map(([to, label, Icon]) => <NavLink key={to} end={to === base} to={to}>
           <Icon size={19} aria-hidden="true" /><span>{label}</span></NavLink>)}

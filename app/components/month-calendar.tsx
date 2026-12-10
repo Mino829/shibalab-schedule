@@ -25,9 +25,9 @@ export default function MonthCalendar({ date, entries, toDay, back }: {
   }}>
     <FullCalendar key={date.slice(0, 7)} plugins={[dayGridPlugin, luxonPlugin]} locale={jaLocale}
       timeZone={zone} initialDate={date} initialView="dayGridMonth" headerToolbar={false} fixedWeekCount={false}
-      firstDay={1} height="auto" dayMaxEvents={2} showNonCurrentDates={false} displayEventTime={false}
+      firstDay={1} height="auto" dayMaxEvents={2} showNonCurrentDates={false} displayEventTime={false} nextDayThreshold="01:00:00"
       events={entries.map(({ id, title, start, end, type, allDay, href }) => ({
-        id, title, start, end, allDay, extendedProps: { kindLabel: kindLabels[type] },
+        id, title, start, end: allDay ? end : (end ?? start), allDay, extendedProps: { kindLabel: kindLabels[type] },
         url: `${href}?${new URLSearchParams({ back })}`, classNames: [`cal-${type}`],
       }))}
       eventDidMount={info => {

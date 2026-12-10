@@ -3,7 +3,7 @@
 大学サークル向けの共有カレンダー・イベント管理・日程調整 Web アプリです。  
 展示会の会期共有から、メンバー・ゲストを交えた日程調整、確定予定のカレンダー登録（Google Calendar / `.ics`）までを軽量に完結できます。
 
-Cloudflare Workers + D1（SQLite）のフルマネージド構成で動作し、PC・スマートフォンの両方（ライト／ダークモード対応）で快適に使える UI を目指して設計しています。
+Cloudflare Workers + D1（SQLite）のフルマネージド構成で動作し、PC・スマートフォンの両方で快適に使えるモノクローム基調のシンプルな UI を目指して設計しています。
 
 ![ShibaLab Schedule システム構成図](docs/architecture-overview.png)
 
